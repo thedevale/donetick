@@ -106,6 +106,9 @@ func rawNextDueDate(ctx context.Context, chore *chModel.Chore, completedDate tim
 	if chore.FrequencyType == "once" || chore.FrequencyType == "no_repeat" || chore.FrequencyType == "trigger" || chore.FrequencyType == "always" {
 		return nil, nil
 	}
+	if chore.AllDay {
+		return rawAllDayNextDueDate(ctx, chore, completedDate)
+	}
 
 	// Evaluate the whole schedule in the chore's own timezone. Doing the
 	// arithmetic in UTC pins every recurrence to a fixed UTC hour, so the
@@ -285,12 +288,50 @@ func rawNextDueDate(ctx context.Context, chore *chModel.Chore, completedDate tim
 	return &baseDateUTC, nil
 }
 
+// rawAllDayNextDueDate runs the ordinary recurrence on a copy of chore that is
+// anchored at 23:59:59 local time and evaluated in its all-day zone, then puts
+// the result back at 23:59:59 of the day it lands on. The recurrence rules
+// themselves are untouched; only the time of day is fixed, so DST changes and
+// time-of-day details in the metadata cannot move the chore to another day.
+func rawAllDayNextDueDate(ctx context.Context, chore *chModel.Chore, completedDate time.Time) (*time.Time, error) {
+	loc := choreLocation(ctx, chore)
+
+	step := *chore
+	step.AllDay = false
+	metadata := chModel.FrequencyMetadata{}
+	if chore.FrequencyMetadataV2 != nil {
+		metadata = *chore.FrequencyMetadataV2
+	}
+	metadata.Timezone = loc.String()
+	anchor := completedDate
+	if chore.NextDueDate != nil {
+		end := chModel.EndOfLocalDay(*chore.NextDueDate, loc)
+		step.NextDueDate = &end
+		anchor = end
+	}
+	metadata.Time = chModel.EndOfLocalDay(anchor, loc).Format(time.RFC3339)
+	step.FrequencyMetadataV2 = &metadata
+
+	next, err := rawNextDueDate(ctx, &step, completedDate)
+	if err != nil || next == nil {
+		return next, err
+	}
+	end := chModel.EndOfLocalDay(*next, loc).UTC()
+	return &end, nil
+}
+
 // choreLocation returns the time.Location a chore's schedule should be
 // evaluated in. It falls back to UTC when no timezone is configured or when
 // the configured timezone cannot be loaded, which preserves the previous
-// behavior for chores created before timezones were stored.
+// behavior for chores created before timezones were stored. An all-day chore
+// without a timezone falls back to the server's local zone instead: its day
+// only exists in a zone, and UTC would put Europe/Rome chores on the wrong day
+// in summer.
 func choreLocation(ctx context.Context, chore *chModel.Chore) *time.Location {
 	if chore.FrequencyMetadataV2 == nil || chore.FrequencyMetadataV2.Timezone == "" {
+		if chore.AllDay {
+			return time.Local
+		}
 		return time.UTC
 	}
 	loc, err := time.LoadLocation(chore.FrequencyMetadataV2.Timezone)
@@ -473,6 +514,10 @@ func scheduleAdaptiveNextDueDate(ctx context.Context, chore *chModel.Chore, comp
 	next, err := rawAdaptiveNextDueDate(chore, completedDate, history)
 	if err != nil || next == nil {
 		return next, err
+	}
+	if chore.AllDay {
+		end := chModel.EndOfLocalDay(*next, choreLocation(ctx, chore)).UTC()
+		next = &end
 	}
 	return applyScheduleBounds(ctx, chore, *next)
 }
