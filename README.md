@@ -1,6 +1,8 @@
 
 # <img src="assets/icon.png" alt="drawing" width="45"/>Donetick 
 
+> **Fork alexdev.** Questo è un fork modificato di [donetick/donetick](https://github.com/donetick/donetick) v0.1.91 (dicembre 2026): chore "tutto il giorno" in UI, REST, MCP e calendario ICS. Modifiche, immagine Docker e aggiornamenti in [docs/FORK-ALEXDEV.md](docs/FORK-ALEXDEV.md). Licenza AGPLv3, come l'originale.
+
 
 
 **Simplify Tasks & Chores, Together!**
