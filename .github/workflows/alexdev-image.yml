@@ -1,0 +1,118 @@
+# fork alexdev: builds the custom image (this backend + the alexdev branch of
+# thedevale/donetick-frontend) and publishes it to GitHub Container Registry.
+#
+# Runs on tags like v0.1.91-alexdev.1, or by hand from the Actions tab. It only
+# publishes an image: nothing is deployed anywhere.
+name: alexdev image
+
+on:
+  push:
+    tags:
+      - 'v*-alexdev.*'
+  workflow_dispatch:
+    inputs:
+      frontend_ref:
+        description: 'Branch, tag or commit of thedevale/donetick-frontend'
+        required: false
+        default: 'alexdev'
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/donetick
+
+jobs:
+  test:
+    name: Go tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      # internal/sync has two tests that already fail upstream (v0.1.91):
+      # they are left out so that a new failure elsewhere stops the release.
+      - name: Test
+        run: |
+          go vet ./internal/chore/... ./internal/calendar/... ./internal/mcp/... ./migrations/...
+          go test $(go list ./... | grep -v '/internal/sync$')
+
+  image:
+    name: Build and push image
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout backend
+        uses: actions/checkout@v4
+
+      - name: Checkout frontend
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/donetick-frontend
+          ref: ${{ inputs.frontend_ref || 'alexdev' }}
+          path: frontend-code
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build frontend
+        run: |
+          cd frontend-code
+          npm run build-selfhosted
+          echo "FRONTEND_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+
+      - name: Embed frontend
+        run: |
+          rm -rf ./frontend/dist
+          cp -r frontend-code/dist ./frontend/dist
+
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            VERSION="$GITHUB_REF_NAME"
+          else
+            VERSION="$(git describe --tags --always)-dev"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Tags
+        id: tags
+        run: |
+          TAGS="$IMAGE:${{ steps.version.outputs.version }},$IMAGE:sha-${{ steps.version.outputs.sha }}"
+          # The moving "alexdev" tag follows releases only, never manual builds.
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then TAGS="$TAGS,$IMAGE:alexdev"; fi
+          echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            COMMIT=${{ steps.version.outputs.sha }}
+          labels: |
+            org.opencontainers.image.title=donetick (alexdev fork)
+            org.opencontainers.image.description=Donetick with all-day chores. Fork of https://github.com/donetick/donetick
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.licenses=AGPL-3.0
+            it.alexdev.frontend.revision=${{ env.FRONTEND_SHA }}

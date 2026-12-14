@@ -12,6 +12,8 @@ permissions:
 jobs:
   beta-release:
     name: Create Beta Release Tag
+    # fork alexdev: never tag betas in the fork.
+    if: github.repository == 'donetick/donetick'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code

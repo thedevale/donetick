@@ -16,6 +16,8 @@ on:
 
 jobs:
   build:
+    # fork alexdev: releases of the fork go through alexdev-image.yml.
+    if: github.repository == 'donetick/donetick'
     runs-on: ubuntu-latest
     name: Build and Push Docker Image
     steps:
