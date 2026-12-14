@@ -222,7 +222,7 @@ cp docker-compose.yml /home/backup/srv/donetick/docker-compose.yml.bak-$D
 sed -i 's#image: donetick/donetick:v0.1.91#image: ghcr.io/thedevale/donetick:v0.1.91-alexdev.1#' docker-compose.yml
 docker compose pull && docker compose up -d
 docker compose logs --tail 50 donetick
-curl -sI https://todo.alexdev.it | head -1
+curl -sI https://<dominio dell istanza> | head -1
 ```
 
 Conviene fissare sempre un tag preciso (`v0.1.91-alexdev.1`), non il mobile `alexdev`.
