@@ -351,16 +351,27 @@ func buildICalFeed(chores []*chModel.Chore, calendarName string, userTimezone st
 		b.WriteString(foldLine(fmt.Sprintf("UID:%s", uid)))
 		b.WriteString(fmt.Sprintf("DTSTAMP:%s\r\n", dtstamp))
 
-		dtstart := ch.NextDueDate.UTC().Format("20060102T150405Z")
-		b.WriteString(fmt.Sprintf("DTSTART:%s\r\n", dtstart))
+		if ch.AllDay {
+			// fork alexdev: a whole-day event (RFC 5545 DATE values) on the
+			// chore's local day; DTEND is exclusive, so it is the next day.
+			day := chModel.EndOfLocalDay(*ch.NextDueDate, ch.AllDayLocation(userTimezone))
+			b.WriteString(fmt.Sprintf("DTSTART;VALUE=DATE:%s\r\n", day.Format("20060102")))
+			b.WriteString(fmt.Sprintf("DTEND;VALUE=DATE:%s\r\n", day.AddDate(0, 0, 1).Format("20060102")))
+		} else {
+			dtstart := ch.NextDueDate.UTC().Format("20060102T150405Z")
+			b.WriteString(fmt.Sprintf("DTSTART:%s\r\n", dtstart))
 
-		// Use completion window (hours) as event duration, default 1 hour
-		duration := time.Hour
-		if ch.CompletionWindow != nil && *ch.CompletionWindow > 0 {
-			duration = time.Duration(*ch.CompletionWindow) * time.Hour
+			// Use completion window (hours) as event duration, default 1 hour
+			duration := time.Hour
+			if ch.CompletionWindow != nil && *ch.CompletionWindow > 0 {
+				duration = time.Duration(*ch.CompletionWindow) * time.Hour
+			}
+			dtend := ch.NextDueDate.Add(duration).UTC().Format("20060102T150405Z")
+			b.WriteString(fmt.Sprintf("DTEND:%s\r\n", dtend))
 		}
-		dtend := ch.NextDueDate.Add(duration).UTC().Format("20060102T150405Z")
-		b.WriteString(fmt.Sprintf("DTEND:%s\r\n", dtend))
+		// fork alexdev: chores are reminders, not appointments: they never
+		// make the calendar owner look busy.
+		b.WriteString("TRANSP:TRANSPARENT\r\n")
 
 		b.WriteString(foldLine(fmt.Sprintf("SUMMARY:%s", escapeICalText(ch.Name))))
 
