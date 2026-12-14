@@ -1,0 +1,269 @@
+# Fork alexdev di Donetick
+
+Questo repository è un fork di [donetick/donetick](https://github.com/donetick/donetick),
+partito dal rilascio **v0.1.91** (commit `d899231`). Il frontend sta nel fork
+[thedevale/donetick-frontend](https://github.com/thedevale/donetick-frontend), partito
+da `9c2c38dd` (versione 1.2.81, quella inclusa in v0.1.91).
+
+In entrambi i repository:
+
+- `alexdev` è il ramo del fork; `main` e `develop` restano copie di upstream;
+- il remote `upstream` punta al progetto originale e `origin` al fork;
+- ogni modifica al codice di upstream è segnata da un commento `fork alexdev`.
+
+## Cosa cambia: chore "tutto il giorno"
+
+Una chore può essere di tre tipi:
+
+| Tipo | `nextDueDate` | `allDay` |
+|---|---|---|
+| senza scadenza | `null` | `false` |
+| tutto il giorno (data senza ora) | 23:59:59 locali del giorno | `true` |
+| con data e ora | l'istante scelto | `false` |
+
+- **Archiviazione.** Le chore all-day restano salvate alle 23:59:59 locali del loro giorno,
+  come faceva già l'app. Scadute, ordinamento, filtri, badge e notifiche funzionano quindi
+  come prima, e la chore risulta scaduta solo a fine giornata locale. La nuova colonna
+  `chores.all_day` (default `false`) dice che quell'ora non è un orario vero.
+- **Fuso orario.** Il giorno locale si calcola nel fuso salvato con la chore
+  (`frequencyMetadata.timezone`), poi in quello dell'utente, poi in quello del server
+  (`TZ`). Non si ricava mai la data locale dal timestamp UTC.
+- **Ricorrenze.** Completamento, salto e ricalcolo di una chore all-day la tengono
+  all-day, sul giorno giusto anche a cavallo dei cambi d'ora. Vale per tutti i tipi:
+  giornaliera, settimanale, mensile, annuale, ogni N giorni/settimane/mesi, giorni della
+  settimana, "primo lunedì" / "ultima domenica" del mese, giorno N del mese, rolling e
+  adattiva. Le chore con orario si comportano come in upstream. Una chore all-day non può
+  ripetersi ogni N ore.
+- **Dati esistenti.** La migrazione `20261214_alexdev_mark_legacy_all_day` imposta
+  `all_day = true` solo sulle chore che scadono esattamente alle 23:59:59 locali. Scrive
+  solo quella colonna: non tocca scadenze, ricorrenze né altri orari.
+
+### REST API
+
+`POST /api/v1/chores/`, `PUT /api/v1/chores/`, `PUT /api/v1/chores/:id/dueDate`
+e l'API "lite" (`/eapi/v1/chore`):
+
+- `"nextDueDate": "2026-12-16"` → chore all-day per il 16 dicembre;
+- `"nextDueDate": "2026-12-16T13:30:00+01:00"` → chore con orario, come prima;
+- un timestamp alle 23:59:59 locali senza `allDay` resta all-day, per compatibilità
+  con i client che usano già quel timbro;
+- `"allDay": true` con un timestamp sposta la scadenza a fine giornata;
+  `"allDay": false` con un timestamp alle 23:59:59 lo tiene come orario;
+- `"nextDueDate": null` rimuove la scadenza; senza il campo la scadenza resta com'è;
+- un `PUT` che non tocca la scadenza conserva `allDay`;
+- data senza ora con `"allDay": false`, data non valida o all-day ogni N ore → `400`.
+
+Le risposte includono `allDay`.
+
+### MCP
+
+`create_chore` e `update_chore`:
+
+- `dueDate` accetta `YYYY-MM-DD` (all-day), un timestamp RFC 3339 (come prima) o `null`
+  per togliere la scadenza;
+- `allDay: true` trasforma la scadenza attuale in una giornata intera.
+
+`get_chore` e `list_chores` restituiscono `allDay`. Le chiamate esistenti con timestamp
+RFC 3339 funzionano senza modifiche.
+
+### Calendario ICS (Google Calendar)
+
+- Chore all-day: evento di un'intera giornata, con `DTSTART;VALUE=DATE` e
+  `DTEND;VALUE=DATE` il giorno dopo (fine esclusiva, RFC 5545).
+- Chore con orario: evento data-ora come prima.
+- Tutti gli eventi hanno `TRANSP:TRANSPARENT`: non segnano occupato.
+- Le chore senza scadenza non generano eventi.
+- UID (`chore-<id>@donetick`), token, permessi e URL del feed non cambiano: Google Calendar
+  aggiorna gli eventi esistenti, senza duplicati. Google rilegge i feed con i suoi tempi,
+  di solito entro alcune ore.
+
+### Frontend
+
+L'editor manda `allDay` esplicito: data senza ora = all-day; data con ora = orario, anche
+se l'ora scelta è 23:59. Quando carica una chore usa `allDay`, e per i server vecchi
+ricade sul controllo delle 23:59. Chip e scheda della chore mostrano solo il giorno
+("Oggi", "tra 3 giorni") per le chore all-day.
+
+## Immagine Docker
+
+La GitHub Action `.github/workflows/alexdev-image.yml`:
+
+1. esegue i test Go (`internal/sync` escluso: due test falliscono già in upstream v0.1.91);
+2. compila il frontend dal ramo `alexdev` di `thedevale/donetick-frontend`;
+3. pubblica `ghcr.io/thedevale/donetick` solo per `linux/amd64`, con questi tag:
+
+| Tag | Quando |
+|---|---|
+| `v0.1.91-alexdev.N` | il tag git del rilascio, fisso |
+| `sha-<commit>` | sempre |
+| `alexdev` | ultimo rilascio da tag, mobile |
+
+Parte quando si pubblica un tag `v*-alexdev.*`, oppure a mano da *Actions → alexdev image*
+(in quel caso si può scegliere il ref del frontend, e `alexdev` non si sposta).
+L'Action **non fa deploy**: pubblica solo l'immagine.
+
+I workflow di rilascio di upstream (`go-release.yml`, `beta-release.yml`) sono limitati
+al repository `donetick/donetick`, così non partono sui tag del fork.
+
+Un pacchetto GHCR nuovo è privato. Per scaricarlo dal server serve una delle due:
+
+- renderlo pubblico (GitHub → Packages → donetick → Package settings → Change visibility);
+- fare `docker login ghcr.io` sul server con un token con il solo permesso `read:packages`.
+
+### Rilasciare una versione
+
+```sh
+git checkout alexdev
+git tag -a v0.1.91-alexdev.1 -m "v0.1.91-alexdev.1"
+git push origin alexdev v0.1.91-alexdev.1
+```
+
+Il frontend non ha tag: l'immagine prende la punta del ramo `alexdev` in quel momento. Il
+commit usato finisce nell'etichetta `it.alexdev.frontend.revision` dell'immagine.
+
+## Aggiornare da upstream
+
+Backend:
+
+```sh
+git fetch upstream --tags
+git checkout alexdev
+git merge v0.1.92            # il nuovo tag di upstream
+# risolvere i conflitti cercando "fork alexdev"
+```
+
+Frontend: upstream non mette tag. Il rilascio del backend compila il ramo `develop` di
+`donetick/frontend` del momento: si prende il commit di `develop` alla data del rilascio
+(la versione è in `package.json`).
+
+```sh
+git fetch upstream
+git checkout alexdev
+git merge <commit di develop>
+```
+
+Poi, prima di pubblicare il tag:
+
+```sh
+# backend (senza Go installato si può usare l'immagine golang:1.24)
+go test $(go list ./... | grep -v '/internal/sync$')
+go test ./internal/sync/...   # deve fallire solo dove falliva già upstream
+# frontend
+npm run lint && npm run build-selfhosted
+```
+
+Dopo il merge vanno ricontrollati:
+
+- `internal/chore/handler.go`: creazione, modifica, riprogrammazione e salto;
+- `internal/chore/scheduler.go`;
+- `internal/calendar/handler.go`;
+- `internal/mcp/tools_chores.go`;
+- nel frontend, `ChoreEdit.jsx`.
+
+Se upstream introduce un concetto suo di "tutto il giorno", conviene adottare il suo e
+ritirare questo.
+
+Infine, tag `v0.1.92-alexdev.1` e push.
+
+## Passare dall'immagine ufficiale a quella del fork
+
+L'istanza di produzione **non si aggiorna da sola**: questi passaggi si fanno a mano. I
+dati restano dove sono: stesso `docker-compose.yml`, stessi volumi `./data` e `./config`,
+stessa configurazione. Cambia solo la riga `image:`.
+
+Esempio con l'installazione in `/srv/donetick` sul server Docker. Le copie vanno in
+`/home/backup`, con una riga in `/home/backup/INDICE.txt`.
+
+### 1. Backup
+
+```sh
+D=$(date +%Y%m%d-%H%M)
+B=/home/backup/srv/donetick-predeploy-$D
+mkdir -p "$B"
+cd /srv/donetick
+docker compose stop donetick
+cp -a docker-compose.yml config data "$B"/
+docker compose start donetick
+echo "$(date +%F) /srv/donetick -> $B (prima del passaggio al fork alexdev)" >> /home/backup/INDICE.txt
+```
+
+Il backup notturno su Storage Box resta in più, non al posto di questo.
+
+### 2. Prova su una copia
+
+La copia gira accanto a quella vera, senza proxy, sulla porta 2022 di localhost:
+
+```sh
+T=/home/backup/srv/donetick-prova-$D
+cp -a "$B" "$T"
+docker run -d --name donetick-prova \
+  -e DT_ENV=selfhosted -e DT_SQLITE_PATH=/donetick-data/donetick.db -e TZ=Europe/Rome \
+  -v "$T/data:/donetick-data" -v "$T/config:/config" \
+  -p 127.0.0.1:2022:2021 ghcr.io/thedevale/donetick:v0.1.91-alexdev.1
+docker logs donetick-prova 2>&1 | grep -i migration   # "Marked N of M chores ... as all-day"
+curl -s localhost:2022/api/v1/health
+```
+
+Da controllare sulla copia (con un token API, header `secretkey`):
+
+- `GET /api/v1/chores/` ha `allDay: true` sulle chore senza orario e `false` sulle altre;
+- le scadenze sono identiche a prima (si confronta `next_due_date` con il DB del backup);
+- il feed ICS dell'utente ha eventi `VALUE=DATE` per le chore all-day e `TRANSP:TRANSPARENT`;
+- completare una chore ricorrente all-day la sposta al giorno giusto.
+
+Poi la copia si rimuove: `docker rm -f donetick-prova`. La cartella si cancella quando
+non serve più.
+
+### 3. Passaggio
+
+```sh
+cd /srv/donetick
+cp docker-compose.yml /home/backup/srv/donetick/docker-compose.yml.bak-$D
+sed -i 's#image: donetick/donetick:v0.1.91#image: ghcr.io/thedevale/donetick:v0.1.91-alexdev.1#' docker-compose.yml
+docker compose pull && docker compose up -d
+docker compose logs --tail 50 donetick
+curl -sI https://todo.alexdev.it | head -1
+```
+
+Conviene fissare sempre un tag preciso (`v0.1.91-alexdev.1`), non il mobile `alexdev`.
+
+### 4. Rollback
+
+Tornare all'immagine ufficiale non richiede di ripristinare il DB:
+
+- upstream ignora la colonna `all_day`, e le chore all-day sono salvate alle 23:59:59
+  locali, che l'app ufficiale mostra già come "solo data";
+- la migrazione resta registrata e non riparte.
+
+```sh
+cd /srv/donetick
+sed -i 's#image: ghcr.io/thedevale/donetick:.*#image: donetick/donetick:v0.1.91#' docker-compose.yml
+docker compose up -d
+```
+
+Se invece qualcosa è andato storto nei dati, si ripristina la copia del passo 1:
+
+```sh
+docker compose stop donetick
+rm -rf data && cp -a "$B/data" data
+docker compose up -d
+```
+
+Con l'immagine ufficiale il feed ICS torna a eventi con orario: Google Calendar li
+aggiorna da sé, gli UID sono gli stessi.
+
+## Licenza
+
+Donetick e il suo frontend sono distribuiti sotto **GNU AGPL v3**. Anche questo fork è
+AGPL v3. Quello che serve:
+
+- il sorgente completo delle modifiche è pubblico in questi due repository;
+- le modifiche sono segnate nei file (`fork alexdev`) e descritte qui, con data:
+  dicembre 2026, a partire da v0.1.91;
+- chi usa un'istanza in rete deve poter avere il sorgente della versione che gira.
+  L'immagine riporta repository e commit nelle etichette OCI, e il frontend il proprio
+  commit in `it.alexdev.frontend.revision`;
+- i file di licenza e gli avvisi di copyright di upstream restano invariati.
+
+Nei repository non ci sono segreti, credenziali o dati personali. La configurazione
+dell'istanza (`selfhosted.yaml` con il segreto JWT) e il database restano sul server.
