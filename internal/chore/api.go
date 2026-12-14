@@ -87,23 +87,23 @@ func (h *API) CreateChore(c *gin.Context) {
 
 	// Parse due date if provided
 	var nextDueDate *time.Time
+	allDay := false
 	if choreRequest.DueDate != "" {
+		// fork alexdev: a date without a time makes an all-day chore, due at
+		// the end of that day in the user's time zone, and so does a timestamp
+		// at 23:59:59 local time; any other time stays a timed chore.
+		loc := chModel.ResolveLocation(user.Timezone)
 		parsedDate, err := time.Parse(time.RFC3339, choreRequest.DueDate)
 		if err != nil {
-			parsedDateSimple, errSimple := time.Parse("2006-01-02", choreRequest.DueDate)
+			parsedDateSimple, errSimple := time.Parse(chModel.DateOnlyLayout, choreRequest.DueDate)
 			if errSimple != nil {
 				c.JSON(400, gin.H{"error": "Invalid due date format. Use RFC3339 or YYYY-MM-DD"})
 				return
 			}
-			// Set time to now UTC
-			now := time.Now().UTC()
-			parsedDate = time.Date(parsedDateSimple.Year(), parsedDateSimple.Month(), parsedDateSimple.Day(), now.Hour(), now.Minute(), now.Second(), 0, time.UTC)
-			err = nil
+			parsedDate = chModel.EndOfDate(parsedDateSimple, loc)
 		}
-		if err != nil {
-			c.JSON(400, gin.H{"error": "Invalid due date format. Use RFC3339 format"})
-			return
-		}
+		allDay = chModel.IsEndOfLocalDay(parsedDate, loc)
+		parsedDate = parsedDate.UTC()
 		nextDueDate = &parsedDate
 	}
 	// get all circle members:
@@ -156,6 +156,7 @@ func (h *API) CreateChore(c *gin.Context) {
 		AssignedTo:     &createdBy,
 		Description:    choreRequest.Description,
 		NextDueDate:    nextDueDate,
+		AllDay:         allDay,
 		CreatedAt:      time.Now().UTC(),
 		ProjectID:      choreRequest.ProjectID,
 	}
@@ -237,24 +238,21 @@ func (h *API) UpdateChore(c *gin.Context) {
 
 	// Parse due date if provided
 	var nextDueDate *time.Time
+	allDay := existingChore.AllDay
 	if choreRequest.DueDate != "" {
-
+		// fork alexdev: same all-day rules as CreateChore, in the chore's zone.
+		loc := existingChore.AllDayLocation(user.Timezone)
 		parsedDate, err := time.Parse(time.RFC3339, choreRequest.DueDate)
 		if err != nil {
-			parsedDateSimple, errSimple := time.Parse("2006-01-02", choreRequest.DueDate)
+			parsedDateSimple, errSimple := time.Parse(chModel.DateOnlyLayout, choreRequest.DueDate)
 			if errSimple != nil {
 				c.JSON(400, gin.H{"error": "Invalid due date format. Use RFC3339 or YYYY-MM-DD"})
 				return
 			}
-			// Set time to now UTC
-			now := time.Now().UTC()
-			parsedDate = time.Date(parsedDateSimple.Year(), parsedDateSimple.Month(), parsedDateSimple.Day(), now.Hour(), now.Minute(), now.Second(), 0, time.UTC)
-			err = nil
+			parsedDate = chModel.EndOfDate(parsedDateSimple, loc)
 		}
-		if err != nil {
-			c.JSON(400, gin.H{"error": "Invalid due date format. Use RFC3339 format"})
-			return
-		}
+		allDay = chModel.IsEndOfLocalDay(parsedDate, loc)
+		parsedDate = parsedDate.UTC()
 		nextDueDate = &parsedDate
 	} else {
 		nextDueDate = existingChore.NextDueDate
@@ -265,6 +263,7 @@ func (h *API) UpdateChore(c *gin.Context) {
 		"name":          choreRequest.Name,
 		"description":   choreRequest.Description,
 		"next_due_date": nextDueDate,
+		"all_day":       allDay,
 		"updated_by":    user.ID,
 		"updated_at":    time.Now().UTC(),
 	}

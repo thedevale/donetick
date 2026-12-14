@@ -320,7 +320,8 @@ type ChoreReq struct {
 	FrequencyType        chModel.FrequencyType         `json:"frequencyType" binding:"required,oneof=once daily weekly monthly yearly adaptive interval days_of_the_week day_of_the_month trigger no_repeat always"`
 	Frequency            *int                          `json:"frequency" binding:"omitempty"`
 	FrequencyMetadata    *chModel.FrequencyMetadata    `json:"frequencyMetadata,omitempty"`
-	NextDueDate          *time.Time                    `json:"nextDueDate" binding:"omitempty,required_with=IsRolling"` // Next due date in RFC3339 format
+	NextDueDate          *time.Time                    `json:"nextDueDate" binding:"omitempty,required_with=IsRolling"` // Next due date in RFC3339 format, or YYYY-MM-DD for an all-day chore
+	AllDay               *bool                         `json:"allDay"`                                                  // Due on a day, without a time. Left out: kept on update when the due date is not given, otherwise true only for 23:59:59 local time
 	IsRolling            bool                          `json:"isRolling"`
 	AssignedTo           *int                          `json:"assignedTo" binding:"omitempty"`
 	Assignees            []chModel.ChoreAssignees      `json:"assignees" binding:"dive"`
@@ -349,6 +350,9 @@ type ChoreReq struct {
 	// nextDueDateSet is true when the request has a nextDueDate key, so an
 	// explicit null (remove the due date) can be told apart from an absent field.
 	nextDueDateSet bool
+	// nextDueDay is set instead of NextDueDate when nextDueDate was given as a
+	// calendar date (YYYY-MM-DD) without a time, which makes the chore all-day.
+	nextDueDay *time.Time
 	// assignmentRotationSet similarly distinguishes clearing a policy from
 	// leaving it unchanged on PUT.
 	assignmentRotationSet bool
@@ -356,9 +360,6 @@ type ChoreReq struct {
 
 func (r *ChoreReq) UnmarshalJSON(data []byte) error {
 	type choreReqFields ChoreReq
-	if err := json.Unmarshal(data, (*choreReqFields)(r)); err != nil {
-		return err
-	}
 	var present struct {
 		NextDueDate        json.RawMessage `json:"nextDueDate"`
 		AssignmentRotation json.RawMessage `json:"assignmentRotation"`
@@ -366,9 +367,49 @@ func (r *ChoreReq) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &present); err != nil {
 		return err
 	}
+	day, err := parseDueDay(present.NextDueDate)
+	if err != nil {
+		return err
+	}
+	if day != nil {
+		// A date without a time cannot be decoded into time.Time: take it out
+		// of the body and keep it apart.
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			return err
+		}
+		delete(fields, "nextDueDate")
+		if data, err = json.Marshal(fields); err != nil {
+			return err
+		}
+	}
+	if err := json.Unmarshal(data, (*choreReqFields)(r)); err != nil {
+		return err
+	}
+	r.nextDueDay = day
+	if day != nil {
+		// Placeholder until the zone is known, so a rolling chore passes
+		// required_with; resolveAllDay replaces it with the local end of day.
+		placeholder := *day
+		r.NextDueDate = &placeholder
+	}
 	r.nextDueDateSet = present.NextDueDate != nil
 	r.assignmentRotationSet = present.AssignmentRotation != nil
 	return nil
+}
+
+// parseDueDay returns the calendar date of a due date given as a JSON string
+// in the form YYYY-MM-DD, and nil for anything else (null, a timestamp).
+func parseDueDay(raw json.RawMessage) (*time.Time, error) {
+	var value string
+	if len(raw) == 0 || json.Unmarshal(raw, &value) != nil || len(value) != len(chModel.DateOnlyLayout) {
+		return nil, nil
+	}
+	day, err := time.Parse(chModel.DateOnlyLayout, value)
+	if err != nil {
+		return nil, fmt.Errorf("nextDueDate %q is not a valid date (YYYY-MM-DD)", value)
+	}
+	return &day, nil
 }
 
 type ActionOptions struct {
@@ -604,6 +645,26 @@ func (h *Handler) createChore(c *gin.Context, currentUser *uModel.UserDetails, c
 	var dueDate *time.Time
 	if choreReq.NextDueDate != nil {
 		utcDate := choreReq.NextDueDate.UTC()
+		dueDate = &utcDate
+	}
+	allDayLoc := allDayLocation(choreReq.FrequencyMetadata, currentUser.Timezone)
+	allDay, dueDate, err := resolveAllDay(allDayInput{
+		requested: choreReq.AllDay,
+		day:       choreReq.nextDueDay,
+		due:       dueDate,
+		dueGiven:  choreReq.NextDueDate != nil,
+		loc:       allDayLoc,
+		hourly:    isHourly(choreReq.FrequencyType, choreReq.FrequencyMetadata),
+	})
+	if err != nil {
+		return 400, gin.H{"error": err.Error()}
+	}
+	choreReq.AllDay = &allDay
+	if allDay {
+		choreReq.FrequencyMetadata = withAllDayTimezone(choreReq.FrequencyMetadata, allDayLoc)
+	}
+	if dueDate != nil {
+		utcDate := *dueDate
 		if fm := choreReq.FrequencyMetadata; choreReq.FrequencyType == chModel.FrequencyTypeDayOfTheWeek && fm != nil && len(fm.Days) > 0 &&
 			(fm.WeekPattern == nil || *fm.WeekPattern == "" || *fm.WeekPattern == chModel.WeekpatternEveryWeek) {
 			loc := choreLocation(c, &chModel.Chore{FrequencyMetadataV2: fm})
@@ -657,6 +718,7 @@ func (h *Handler) createChore(c *gin.Context, currentUser *uModel.UserDetails, c
 		Frequency:              *choreReq.Frequency,
 		FrequencyMetadataV2:    choreReq.FrequencyMetadata,
 		NextDueDate:            dueDate,
+		AllDay:                 allDay,
 		AssignStrategy:         choreReq.AssignStrategy,
 		AssignmentRotation:     rotation,
 		AssignedTo:             choreReq.AssignedTo,
@@ -783,6 +845,7 @@ func choreFromReq(choreReq *ChoreReq, dueDate *time.Time) *chModel.Chore {
 		Frequency:           *choreReq.Frequency,
 		FrequencyMetadataV2: choreReq.FrequencyMetadata,
 		NextDueDate:         dueDate,
+		AllDay:              choreReq.AllDay != nil && *choreReq.AllDay,
 	}
 }
 
@@ -997,6 +1060,24 @@ func (h *Handler) EditChore(c *gin.Context) {
 	} else {
 		dueDate = oldChore.NextDueDate
 	}
+	allDayLoc := allDayLocation(choreReq.FrequencyMetadata, currentUser.Timezone)
+	allDay, dueDate, err := resolveAllDay(allDayInput{
+		requested: choreReq.AllDay,
+		day:       choreReq.nextDueDay,
+		due:       dueDate,
+		dueGiven:  choreReq.NextDueDate != nil,
+		previous:  oldChore.AllDay,
+		loc:       allDayLoc,
+		hourly:    isHourly(choreReq.FrequencyType, choreReq.FrequencyMetadata),
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	choreReq.AllDay = &allDay
+	if allDay {
+		choreReq.FrequencyMetadata = withAllDayTimezone(choreReq.FrequencyMetadata, allDayLoc)
+	}
 
 	setEditChoreDefaults(&choreReq, oldChore)
 
@@ -1030,6 +1111,7 @@ func (h *Handler) EditChore(c *gin.Context) {
 		Frequency:              *choreReq.Frequency,
 		FrequencyMetadataV2:    choreReq.FrequencyMetadata,
 		NextDueDate:            dueDate,
+		AllDay:                 allDay,
 		AssignStrategy:         choreReq.AssignStrategy,
 		AssignmentRotation:     rotation,
 		AssignedTo:             choreReq.AssignedTo,
@@ -2130,7 +2212,7 @@ func (h *Handler) SkipChore(c *gin.Context) {
 	var nextDueDate *time.Time
 	if req.ActionOptions != nil && req.ActionOptions.NextDueDate != nil {
 		t := req.ActionOptions.NextDueDate.UTC()
-		nextDueDate = &t
+		nextDueDate = normalizeAllDayDue(chore, &t, effectiveUser.Timezone)
 	} else {
 		nextDueDate, err = scheduleNextDueDate(c, chore, completedDate)
 		if err != nil {
@@ -2186,6 +2268,7 @@ func (h *Handler) SkipChore(c *gin.Context) {
 // TODO: Check this if UpdatedAt is necessary.
 type DueDateReq struct {
 	DueDate   *time.Time `json:"dueDate"`
+	AllDay    *bool      `json:"allDay"` // left out: true only for 23:59:59 local time, like on create
 	UpdatedAt *time.Time `json:"updatedAt" binding:"required"`
 }
 
@@ -2263,9 +2346,22 @@ func (h *Handler) UpdateDueDate(c *gin.Context) {
 		c.JSON(403, gin.H{})
 		return
 	}
+	allDay, dueDate, err := resolveAllDay(allDayInput{
+		requested: dueDateReq.AllDay,
+		due:       dueDate,
+		dueGiven:  dueDate != nil,
+		previous:  chore.AllDay,
+		loc:       chore.AllDayLocation(currentUser.Timezone),
+		hourly:    isHourly(chore.FrequencyType, chore.FrequencyMetadataV2),
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
 	now := time.Now().UTC()
 	if err := h.choreRepo.UpdateChoreFields(c, chore.ID, map[string]interface{}{
 		"next_due_date": dueDate,
+		"all_day":       allDay,
 		"updated_by":    currentUser.ID,
 		"updated_at":    now,
 	}); err != nil {
@@ -2295,6 +2391,7 @@ func (h *Handler) UpdateDueDate(c *gin.Context) {
 			broadcaster := h.realTimeService.GetEventBroadcaster()
 			changes := map[string]interface{}{
 				"nextDueDate": dueDate,
+				"allDay":      allDay,
 				"updatedBy":   currentUser.ID,
 				"updatedAt":   time.Now().UTC(),
 			}
