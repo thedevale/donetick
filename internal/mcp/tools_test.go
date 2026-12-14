@@ -156,7 +156,7 @@ func TestToolCallErrors(t *testing.T) {
 		{"nothing to update", "update_chore", map[string]any{"id": 1}, "nothing to update"},
 		{"nothing to update on a record", "update_label", map[string]any{"id": 1}, "nothing to update: give at least one of name, color, isShared"},
 		{"null where a value is needed", "update_chore", map[string]any{"id": 1, "name": nil}, "name cannot be null"},
-		{"date without a time", "create_chore", map[string]any{"name": "Dust", "dueDate": "2030-01-15"}, "dueDate must be an RFC 3339 timestamp"},
+		{"date in another format", "create_chore", map[string]any{"name": "Dust", "dueDate": "2030-01-15 09:00"}, "dueDate must be a day such as 2026-01-31 (all-day) or an RFC 3339 timestamp"},
 		{"notification without settings", "create_chore", map[string]any{"name": "Dust", "notification": true}, "notificationMetadata is required"},
 		{"group routing is not an MCP setting", "create_chore", map[string]any{"name": "Dust", "notificationMetadata": map[string]any{"circleGroup": true}}, `unknown field "circleGroup"`},
 		{"too many reminders", "create_chore", map[string]any{"name": "Dust", "notification": true, "notificationMetadata": map[string]any{"templates": []any{map[string]any{}, map[string]any{}, map[string]any{}, map[string]any{}, map[string]any{}, map[string]any{}}}}, "at most 5"},

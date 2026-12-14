@@ -15,13 +15,20 @@ import (
 const (
 	choreIDHelp   = "Numeric id of the chore, as returned by list_chores."
 	timestampHelp = "RFC 3339 timestamp, for example 2026-01-31T18:00:00Z or 2026-01-31T18:00:00+05:45."
+	// fork alexdev: all-day chores.
+	dueDateHelp = "When the chore is next due. A day without a time, YYYY-MM-DD (for example 2026-01-31), makes an all-day chore: " +
+		"due by the end of that day in the chore's time zone, which is what most chores are. An RFC 3339 timestamp " +
+		"(for example 2026-01-31T18:00:00+01:00) makes a chore due at that time; a timestamp at exactly 23:59:59 local time " +
+		"also means all-day, as it always has. null removes the due date."
+	allDayHelp = "Whether the chore is due on a day rather than at a time. Usually implied by dueDate and best left out; " +
+		"give true to turn the current due date into an all-day one, or false with a timestamp to keep a 23:59:59 time."
 )
 
 var choreTools = []tool{
 	{
 		Name:        "list_chores",
 		Title:       "List chores",
-		Description: "List the chores (tasks) the user can see in their circle, with due dates, assignees, recurrence, labels and projects. People appear as numeric user ids.",
+		Description: "List the chores (tasks) the user can see in their circle, with due dates, assignees, recurrence, labels and projects. People appear as numeric user ids. A chore with allDay true is due on the day of nextDueDate in its time zone, not at a time; nextDueDate is then 23:59:59 local time.",
 		InputSchema: inputs(schema{
 			"includeArchived": property("boolean", "Also return archived chores. Defaults to false."),
 			"includeSubtasks": property("boolean", "Also return each chore's subtasks. Defaults to false."),
@@ -48,7 +55,7 @@ var choreTools = []tool{
 	{
 		Name:        "get_chore",
 		Title:       "Get chore",
-		Description: "Get one chore in full, including its subtasks, labels and project.",
+		Description: "Get one chore in full, including its subtasks, labels and project. allDay true means it is due on a day, not at a time.",
 		InputSchema: inputs(schema{"id": property("integer", choreIDHelp)}, "id"),
 		Annotations: readOnly,
 		run:         byID(http.MethodGet, "/api/v1/chores/%d"),
@@ -56,7 +63,7 @@ var choreTools = []tool{
 	{
 		Name:        "create_chore",
 		Title:       "Create chore",
-		Description: "Create a chore. Unless told otherwise it is a one-time chore assigned to the owner of the API token. Returns the id of the new chore.",
+		Description: "Create a chore. Unless told otherwise it is a one-time chore assigned to the owner of the API token. Give dueDate as a day (YYYY-MM-DD) unless the user named a time. Returns the id of the new chore.",
 		InputSchema: inputs(choreProperties, "name"),
 		Annotations: additive,
 		run:         createChore,
@@ -64,7 +71,7 @@ var choreTools = []tool{
 	{
 		Name:        "update_chore",
 		Title:       "Update chore",
-		Description: "Change a chore. Only the fields that are given change; the rest keep their current value. Only the chore's creator or a circle admin may update it, and a chore triggered by a thing only the owner of that thing.",
+		Description: "Change a chore. Only the fields that are given change; the rest keep their current value. Only the chore's creator or a circle admin may update it, and a chore triggered by a thing only the owner of that thing. dueDate as a day makes the chore all-day, as a timestamp gives it a time, and null removes the due date.",
 		InputSchema: inputs(choreProperties.with(schema{"id": property("integer", choreIDHelp)}), "id"),
 		Annotations: overwriting,
 		run:         updateChore,
@@ -184,7 +191,8 @@ var choreTools = []tool{
 var choreProperties = schema{
 	"name":        property("string", "Short name of the chore."),
 	"description": nullable("string", "Longer description or notes."),
-	"dueDate":     property("string", "When the chore is next due. "+timestampHelp),
+	"dueDate":     nullable("string", dueDateHelp),
+	"allDay":      property("boolean", allDayHelp),
 	"frequencyType": oneOf("How the chore repeats: once (it does not), daily, weekly, monthly, yearly, "+
 		"interval (every `frequency` units of frequencyMetadata.unit), "+
 		"days_of_the_week (on the weekdays in frequencyMetadata.days) or "+
@@ -247,6 +255,7 @@ type choreArguments struct {
 	Name                 *string               `json:"name"`
 	Description          *string               `json:"description"`
 	DueDate              *string               `json:"dueDate"`
+	AllDay               *bool                 `json:"allDay"`
 	FrequencyType        *string               `json:"frequencyType"`
 	Frequency            *int                  `json:"frequency"`
 	FrequencyMetadata    *frequencyMetadata    `json:"frequencyMetadata"`
@@ -288,12 +297,27 @@ type notificationTemplate struct {
 // API. Only the arguments the schema marks as nullable may be null, which
 // clears the field.
 func (a *choreArguments) check(given object) error {
-	err := notNull(given, "name", "dueDate", "frequencyType", "frequency", "isRolling", "notification", "assignees",
+	err := notNull(given, "name", "allDay", "frequencyType", "frequency", "isRolling", "notification", "assignees",
 		"assignStrategy", "priority", "labels", "isPrivate", "requireApproval")
 	if err == nil && a.DueDate != nil {
-		err = checkTimestamp("dueDate", *a.DueDate)
+		if isDay(*a.DueDate) {
+			if a.AllDay != nil && !*a.AllDay {
+				err = errors.New("dueDate without a time (YYYY-MM-DD) is all-day: give an RFC 3339 timestamp for a chore due at a time")
+			}
+		} else if checkTimestamp("dueDate", *a.DueDate) != nil {
+			err = errors.New("dueDate must be a day such as 2026-01-31 (all-day) or an RFC 3339 timestamp such as 2026-01-31T18:00:00+01:00")
+		}
 	}
 	return err
+}
+
+// isDay reports whether a due date is a calendar date without a time.
+func isDay(value string) bool {
+	if len(value) != len("2006-01-02") {
+		return false
+	}
+	_, err := time.Parse("2006-01-02", value)
+	return err == nil
 }
 
 // apply writes the arguments that were given into a chore request.
@@ -335,8 +359,17 @@ func (a *choreArguments) apply(chore, given object) {
 		}
 		chore["frequencyMetadata"] = details
 	}
-	if a.DueDate != nil {
-		chore["nextDueDate"] = raw(*a.DueDate)
+	if due, ok := given["dueDate"]; ok {
+		// A day, a timestamp or null (no due date) all go to the API as they
+		// are. Without allDay the API works it out from the new due date, so
+		// the allDay of the stored chore must not come along with it.
+		chore["nextDueDate"] = due
+		if _, ok := given["allDay"]; !ok {
+			delete(chore, "allDay")
+		}
+	}
+	if allDay, ok := given["allDay"]; ok {
+		chore["allDay"] = allDay
 	}
 	if a.Assignees != nil {
 		assignees := make([]map[string]int, 0, len(*a.Assignees))
@@ -541,8 +574,10 @@ func (a *choreArguments) followDueDate(chore object) {
 		Metadata frequencyMetadata `json:"frequencyMetadata"`
 		DueDate  *string           `json:"nextDueDate"`
 	}
-	if json.Unmarshal(raw(chore), &recurrence) != nil || recurrence.DueDate == nil ||
+	if json.Unmarshal(raw(chore), &recurrence) != nil || recurrence.DueDate == nil || isDay(*recurrence.DueDate) ||
 		!slices.Contains([]string{"interval", "days_of_the_week", "day_of_the_month"}, recurrence.Type) {
+		// An all-day chore has no time of day to follow: the API keeps it at
+		// the end of the day whatever the time in its recurrence details.
 		return
 	}
 	scheduleGiven := a.FrequencyType != nil || a.Frequency != nil || a.FrequencyMetadata != nil
