@@ -92,6 +92,7 @@ type Chore struct {
 	Frequency              int                        `json:"frequency" gorm:"column:frequency"`                                                      // Number of days, weeks, months, or years between chores
 	FrequencyMetadataV2    *FrequencyMetadata         `json:"frequencyMetadata" gorm:"column:frequency_meta_v2;type:json"`                            // Additional frequency information for v2 (if used)
 	NextDueDate            *time.Time                 `json:"nextDueDate" gorm:"column:next_due_date;index"`                                          // When the chore is due
+	AllDay                 bool                       `json:"allDay" gorm:"column:all_day;not null;default:false"`                                    // Due on a day, not at a time: NextDueDate is 23:59:59 local of that day (see allday.go)
 	IsRolling              bool                       `json:"isRolling" gorm:"column:is_rolling"`                                                     // Whether the chore is rolling
 	AssignedTo             *int                       `json:"assignedTo" gorm:"column:assigned_to"`                                                   // Who the chore is assigned to
 	Assignees              []ChoreAssignees           `json:"assignees" gorm:"foreignkey:ChoreID;references:ID"`                                      // Assignees of the chore
@@ -223,6 +224,7 @@ type ChoreDetail struct {
 	Description         *string                    `json:"description" gorm:"column:description"`
 	FrequencyType       string                     `json:"frequencyType" gorm:"column:frequency_type"`
 	NextDueDate         *time.Time                 `json:"nextDueDate" gorm:"column:next_due_date"`
+	AllDay              bool                       `json:"allDay" gorm:"column:all_day"`
 	AssignedTo          *int                       `json:"assignedTo" gorm:"column:assigned_to"`
 	LastCompletedDate   *time.Time                 `json:"lastCompletedDate" gorm:"column:last_completed_date"`
 	LastCompletedBy     *int                       `json:"lastCompletedBy" gorm:"column:last_completed_by"`

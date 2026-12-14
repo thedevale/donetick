@@ -1457,6 +1457,7 @@ func (r *ChoreRepository) GetChoreDetailByID(c context.Context, choreID int, cir
 		chores.description, 
         chores.frequency_type, 
         chores.next_due_date, 
+        chores.all_day,
         chores.assigned_to,
         chores.created_by,
 		chores.priority,
