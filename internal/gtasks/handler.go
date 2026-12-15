@@ -34,8 +34,14 @@ type Handler struct {
 	now        func() time.Time
 }
 
-func NewHandler(cfg *config.Config, db *gorm.DB, chores *chRepo.ChoreRepository) *Handler {
-	return newHandler(cfg.GoogleTasks, cfg.Server.PublicHost, db, chores, defaultEndpoints, nil)
+// NewHandler also creates the integration's tables: the database package
+// cannot import this one (chore/repo tests import database, and this package
+// imports chore/repo).
+func NewHandler(cfg *config.Config, db *gorm.DB, chores *chRepo.ChoreRepository) (*Handler, error) {
+	if err := db.AutoMigrate(Models()...); err != nil {
+		return nil, err
+	}
+	return newHandler(cfg.GoogleTasks, cfg.Server.PublicHost, db, chores, defaultEndpoints, nil), nil
 }
 
 func newHandler(cfg config.GoogleTasksConfig, publicHost string, db *gorm.DB, chores *chRepo.ChoreRepository, endpoints googleEndpoints, client *http.Client) *Handler {

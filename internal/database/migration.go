@@ -1,7 +1,6 @@
 package database
 
 import (
-	"donetick.com/core/internal/gtasks"
 	"embed"
 	"fmt"
 	"os"
@@ -105,10 +104,6 @@ func Migration(db *gorm.DB) error {
 		calModel.CalendarToken{},
 		uModel.UserNotificationPreference{},
 	); err != nil {
-		return err
-	}
-	// fork alexdev: Google Tasks
-	if err := db.AutoMigrate(gtasks.Models()...); err != nil {
 		return err
 	}
 
