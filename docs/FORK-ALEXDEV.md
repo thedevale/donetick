@@ -150,28 +150,45 @@ Campi opzionali, solo informativi: non cambiano completamento, ricorrenze, scade
   stato della sincronizzazione, origine e motivo della scadenza, evento, giorno pianificato);
   nell'editor "Pianificazione" con giorno pianificato ed evento. L'editor non manda mai `source`.
 
-## Cosa cambia: Google Tasks (in corso)
+## Cosa cambia: Google Tasks
 
 Integrazione personale: le attività assegnate a te finiscono in una lista "Donetick" di
 Google Tasks (e quindi in Google Calendar). Da Google non si crea nulla.
 
-Primo passo, già pronto:
-
 - collegamento dell'account Google (OAuth con PKCE e `state` firmato e monouso);
 - refresh token cifrato con AES-256-GCM;
 - filtri: progetti, attività senza data, ricorrenti, orizzonte, estratto della descrizione;
-- **anteprima**: cosa andrebbe su Google e cosa resta fuori, con il motivo. Non scrive nulla.
+- **anteprima**: cosa andrebbe su Google e cosa resta fuori, con il motivo. Non scrive nulla;
+- **invio** (spento finché non lo accendi dall'interruttore nelle impostazioni).
 
-L'invio vero e la lettura da Google arrivano nei passi successivi, dopo l'anteprima.
+Come funziona l'invio:
+
+- un worker guarda ogni minuto se le attività sono cambiate (conteggio, ultima modifica, ultimo
+  completamento) e in quel caso confronta Donetick con la lista; un confronto completo parte
+  comunque ogni 15 minuti. "Sincronizza ora" lo fa subito;
+- ogni task di Google corrisponde a un'**occorrenza** (attività + giorno di scadenza), in
+  `gtasks_links`. Modifica → stesso task aggiornato; scadenza spostata senza completare → stesso
+  task spostato; completata → il task viene spuntato (resta su Google) e la ricorrenza successiva
+  è un task nuovo; annullare il completamento lo riapre;
+- archiviata, cancellata o esclusa dai filtri senza essere completata → il task viene tolto. Se
+  in un giro andrebbero tolti più di 25 task non ne toglie nessuno e lo segnala (filtro sbagliato);
+- un task cancellato a mano su Google non viene ricreato per quella occorrenza; una lista
+  cancellata viene ricreata con tutti i task;
+- 429 / 5xx / rete: si ferma e riprova con attesa crescente (fino a 30 minuti, rispetta
+  `Retry-After`); token rifiutato: stato `needs_reconnect`, l'invio si ferma finché non ricolleghi;
+- scollegare spegne l'invio e dimentica lista e collegamenti (i task restano su Google).
+
+La lettura da Google (task spuntati su Google che chiudono l'attività) non c'è ancora.
 
 | Rotta | Cosa fa |
 |---|---|
 | `GET /api/v1/integrations/google-tasks` | stato: configurato, account (solo email e date), impostazioni |
-| `PUT /api/v1/integrations/google-tasks/settings` | filtri; `enabled: true` per ora è rifiutato |
+| `PUT /api/v1/integrations/google-tasks/settings` | filtri e `enabled` (acceso solo con un account collegato) |
 | `POST /api/v1/integrations/google-tasks/connect` | URL del consenso Google |
 | `GET /api/v1/integrations/google-tasks/callback` | ritorno da Google (senza sessione: vale lo `state`) |
 | `DELETE /api/v1/integrations/google-tasks` | revoca su Google e cancella il token; lista e task restano |
 | `GET /api/v1/integrations/google-tasks/preview` | anteprima (dry-run) |
+| `POST /api/v1/integrations/google-tasks/sync` | chiede un giro di invio subito |
 
 Le rotte rispondono 404 a chi non è in `allowed_user_ids`. Non sono nella mappa degli scope dei
 token API, quindi né i token né l'MCP le raggiungono. Nessun token compare in risposte o log.

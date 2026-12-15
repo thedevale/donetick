@@ -247,6 +247,7 @@ func main() {
 			filter.Routes,
 			mcp.Routes,
 			gtasks.Routes,
+			gtasks.StartWorker,
 
 			storage.Routes,
 			frontend.Routes,

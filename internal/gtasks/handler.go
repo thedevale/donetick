@@ -3,7 +3,6 @@ package gtasks
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -32,6 +31,7 @@ type Handler struct {
 	flow       *oauthFlow
 	setupError string // why the integration cannot connect, without secrets
 	now        func() time.Time
+	worker     *worker
 }
 
 // NewHandler also creates the integration's tables: the database package
@@ -74,6 +74,7 @@ func newHandler(cfg config.GoogleTasksConfig, publicHost string, db *gorm.DB, ch
 		}
 		h.flow = newOAuthFlow(cfg.ClientID, cfg.ClientSecret, redirect, endpoints, h.sealer, client)
 	}
+	h.worker = newWorker(h)
 	return h
 }
 
@@ -109,24 +110,26 @@ func (h *Handler) gate(c *gin.Context) {
 }
 
 func (h *Handler) loadSettings(ctx context.Context, userID int) (Settings, error) {
-	settings := DefaultSettings(userID)
-	err := h.db.WithContext(ctx).Where("user_id = ?", userID).Take(&settings).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	// Find, not Take: no saved settings is normal and must not log "record not found".
+	var rows []Settings
+	if err := h.db.WithContext(ctx).Where("user_id = ?", userID).Limit(1).Find(&rows).Error; err != nil {
+		return Settings{}, err
+	}
+	if len(rows) == 0 {
 		return DefaultSettings(userID), nil
 	}
-	return settings, err
+	return rows[0], nil
 }
 
 func (h *Handler) loadAccount(ctx context.Context, userID int) (*Account, error) {
-	var account Account
-	err := h.db.WithContext(ctx).Where("user_id = ?", userID).Take(&account).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
+	var rows []Account
+	if err := h.db.WithContext(ctx).Where("user_id = ?", userID).Limit(1).Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	return &account, nil
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	return &rows[0], nil
 }
 
 type settingsBody struct {
@@ -168,7 +171,7 @@ func (h *Handler) GetStatus(c *gin.Context) {
 		"configured":    h.setupError == "",
 		"setupError":    h.setupError,
 		"connected":     account != nil,
-		"pushAvailable": false,
+		"pushAvailable": h.flow != nil,
 		"listName":      ListName,
 		"settings":      settingsJSON(settings),
 	}
@@ -178,12 +181,16 @@ func (h *Handler) GetStatus(c *gin.Context) {
 			"status":      account.Status,
 			"connectedAt": account.ConnectedAt,
 			"lastError":   account.LastError,
+			"lastSyncAt":  account.LastSyncAt,
+			"syncedCount": account.SyncedCount,
+			"lastPushMs":  account.LastPushMs,
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"res": res})
 }
 
-// UpdateSettings saves the filters. The push cannot be turned on yet.
+// UpdateSettings saves the filters and turns the push on or off. On needs a
+// connected account.
 func (h *Handler) UpdateSettings(c *gin.Context) {
 	user := auth.MustCurrentUser(c)
 	var body settingsBody
@@ -194,8 +201,15 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		return
 	}
 	if body.Enabled {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "The push to Google Tasks is not available yet: review the preview first"})
-		return
+		account, err := h.loadAccount(c.Request.Context(), user.ID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read the Google Tasks account"})
+			return
+		}
+		if h.flow == nil || account == nil || account.Status != StatusConnected {
+			c.JSON(http.StatusConflict, gin.H{"error": "Connect Google before turning the push on"})
+			return
+		}
 	}
 	if body.HorizonDays != nil && (*body.HorizonDays < 1 || *body.HorizonDays > 3650) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "horizonDays must be between 1 and 3650, or null"})
@@ -206,7 +220,7 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		return
 	}
 	settings := Settings{
-		UserID: user.ID, Enabled: false, ProjectIDs: uniqueInts(body.ProjectIDs),
+		UserID: user.ID, Enabled: body.Enabled, ProjectIDs: uniqueInts(body.ProjectIDs),
 		IncludeUndated: body.IncludeUndated, IncludeRecurring: body.IncludeRecurring,
 		HorizonDays: body.HorizonDays, NotesExcerpt: body.NotesExcerpt, UpdatedAt: h.now().UTC(),
 	}
@@ -219,7 +233,14 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save the Google Tasks settings"})
 		return
 	}
+	h.worker.Wake()
 	c.JSON(http.StatusOK, gin.H{"res": settingsJSON(settings)})
+}
+
+// SyncNow asks for a push round now, instead of within the minute.
+func (h *Handler) SyncNow(c *gin.Context) {
+	h.worker.Wake()
+	c.JSON(http.StatusAccepted, gin.H{"res": gin.H{"queued": true}})
 }
 
 func uniqueInts(values []int) []int {
@@ -279,7 +300,7 @@ func (h *Handler) Callback(c *gin.Context) {
 		return
 	}
 	account := Account{UserID: userID, GoogleSub: g.Sub, Email: g.Email, RefreshTokenEnc: sealed,
-		Scopes: g.Scopes, Status: "connected", ConnectedAt: h.now().UTC()}
+		Scopes: g.Scopes, Status: StatusConnected, ConnectedAt: h.now().UTC()}
 	err = h.db.WithContext(c.Request.Context()).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "user_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{"google_sub", "email", "refresh_token_enc", "scopes", "status", "connected_at", "last_error"}),
@@ -289,6 +310,8 @@ func (h *Handler) Callback(c *gin.Context) {
 		h.redirectToSettings(c, "error", "store")
 		return
 	}
+	h.worker.forget(userID)
+	h.worker.Wake()
 	logger.Info("gtasks: account connected", "userID", userID)
 	h.redirectToSettings(c, "connected", "")
 }
@@ -314,8 +337,9 @@ func (h *Handler) redirectToSettings(c *gin.Context, result, detail string) {
 	c.Redirect(http.StatusFound, h.publicHost+"/settings/google-tasks?"+query.Encode())
 }
 
-// Disconnect revokes the grant at Google and forgets the token. The list and
-// its tasks stay on Google.
+// Disconnect revokes the grant at Google, forgets the token and turns the
+// push off. The list and its tasks stay on Google; Donetick forgets them, so a
+// later connection (maybe another account) starts with a new list.
 func (h *Handler) Disconnect(c *gin.Context) {
 	user := auth.MustCurrentUser(c)
 	ctx := c.Request.Context()
@@ -339,10 +363,19 @@ func (h *Handler) Disconnect(c *gin.Context) {
 			}
 		}
 	}
-	if err := h.db.WithContext(ctx).Where("user_id = ?", user.ID).Delete(&Account{}).Error; err != nil {
+	err = h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, model := range []any{&Account{}, &List{}, &Link{}} {
+			if err := tx.Where("user_id = ?", user.ID).Delete(model).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(&Settings{}).Where("user_id = ?", user.ID).Update("enabled", false).Error
+	})
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to forget the Google Tasks account"})
 		return
 	}
+	h.worker.forget(user.ID)
 	res := gin.H{"revoked": revoked}
 	if revokeError != "" {
 		res["revokeError"] = revokeError + ": remove Donetick from https://myaccount.google.com/permissions"
@@ -367,7 +400,7 @@ func (h *Handler) Preview(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read the chores"})
 		return
 	}
-	projectNames, err := h.projectNames(ctx, user.CircleID)
+	projectNames, err := projectNames(ctx, h.db, user.CircleID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read the projects"})
 		return
@@ -394,21 +427,6 @@ func (h *Handler) Preview(c *gin.Context) {
 	c.JSON(http.StatusOK, preview)
 }
 
-func (h *Handler) projectNames(ctx context.Context, circleID int) (map[int]string, error) {
-	var rows []struct {
-		ID   int
-		Name string
-	}
-	if err := h.db.WithContext(ctx).Table("projects").Select("id, name").Where("circle_id = ?", circleID).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	names := make(map[int]string, len(rows))
-	for _, row := range rows {
-		names[row.ID] = row.Name
-	}
-	return names, nil
-}
-
 // Routes registers the integration. None of these routes is in the API token
 // scope map (auth/scopes.go): API tokens and MCP cannot reach them.
 func Routes(router *gin.Engine, h *Handler, multiAuthMiddleware *auth.MultiAuthMiddleware, limiter *limiter.Limiter) {
@@ -420,6 +438,7 @@ func Routes(router *gin.Engine, h *Handler, multiAuthMiddleware *auth.MultiAuthM
 		routes.POST("/connect", h.Connect)
 		routes.DELETE("", h.Disconnect)
 		routes.GET("/preview", h.Preview)
+		routes.POST("/sync", h.SyncNow)
 	}
 	public := router.Group(basePath)
 	public.Use(utils.RateLimitMiddleware(limiter))

@@ -1,0 +1,554 @@
+package gtasks
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	chModel "donetick.com/core/internal/chore/model"
+	chRepo "donetick.com/core/internal/chore/repo"
+	uModel "donetick.com/core/internal/user/model"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+// memAPI is Google Tasks in memory.
+type memAPI struct {
+	mu      sync.Mutex
+	lists   map[string]bool
+	tasks   map[string]map[string]*googleTask // list -> id -> task
+	seq     int
+	calls   []string
+	failOn  string // method that fails once with failErr
+	failErr error
+}
+
+func newMemAPI() *memAPI {
+	return &memAPI{lists: map[string]bool{}, tasks: map[string]map[string]*googleTask{}}
+}
+
+func (m *memAPI) fail(method string) error {
+	m.calls = append(m.calls, method)
+	if m.failOn == method {
+		m.failOn = ""
+		return m.failErr
+	}
+	return nil
+}
+
+func (m *memAPI) createList(_ context.Context, title string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("createList"); err != nil {
+		return "", err
+	}
+	m.seq++
+	id := fmt.Sprintf("list-%d", m.seq)
+	m.lists[id] = true
+	m.tasks[id] = map[string]*googleTask{}
+	return id, nil
+}
+
+func (m *memAPI) listExists(_ context.Context, listID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("listExists"); err != nil {
+		return false, err
+	}
+	return m.lists[listID], nil
+}
+
+func (m *memAPI) insertTask(_ context.Context, listID string, task googleTask) (googleTask, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("insertTask"); err != nil {
+		return googleTask{}, err
+	}
+	if !m.lists[listID] {
+		return googleTask{}, &googleError{Status: http.StatusNotFound}
+	}
+	m.seq++
+	task.ID, task.Updated = fmt.Sprintf("task-%d", m.seq), fmt.Sprintf("u%d", m.seq)
+	copied := task
+	m.tasks[listID][task.ID] = &copied
+	return task, nil
+}
+
+func (m *memAPI) patchTask(_ context.Context, listID, taskID string, patch any) (googleTask, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("patchTask"); err != nil {
+		return googleTask{}, err
+	}
+	task := m.tasks[listID][taskID]
+	if task == nil {
+		return googleTask{}, &googleError{Status: http.StatusNotFound}
+	}
+	switch p := patch.(type) {
+	case googleTask:
+		p.ID = taskID
+		*task = p
+	case map[string]string:
+		task.Status = p["status"]
+	default:
+		panic(fmt.Sprintf("unexpected patch %T", patch))
+	}
+	m.seq++
+	task.Updated = fmt.Sprintf("u%d", m.seq)
+	return *task, nil
+}
+
+func (m *memAPI) deleteTask(_ context.Context, listID, taskID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("deleteTask"); err != nil {
+		return err
+	}
+	delete(m.tasks[listID], taskID)
+	return nil
+}
+
+// only returns the tasks of the one list, by title.
+func (m *memAPI) byTitle() map[string]googleTask {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]googleTask{}
+	for _, tasks := range m.tasks {
+		for _, task := range tasks {
+			out[task.Title] = *task
+		}
+	}
+	return out
+}
+
+func (m *memAPI) writes() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, call := range m.calls {
+		if call != "listExists" {
+			out = append(out, call)
+		}
+	}
+	return out
+}
+
+func (m *memAPI) reset() {
+	m.mu.Lock()
+	m.calls = nil
+	m.mu.Unlock()
+}
+
+type fakeChores struct{ chores []*chModel.Chore }
+
+func (f *fakeChores) GetChores(context.Context, int, int, bool, *chRepo.SyncOptions, bool) ([]*chModel.Chore, error) {
+	var out []*chModel.Chore
+	for _, c := range f.chores {
+		if c.IsActive {
+			copied := *c
+			out = append(out, &copied)
+		}
+	}
+	return out, nil
+}
+
+type pushFixture struct {
+	db     *gorm.DB
+	api    *memAPI
+	chores *fakeChores
+	p      *pusher
+	now    time.Time
+	rome   *time.Location
+	user   pushUser
+}
+
+func newPushFixture(t *testing.T) *pushFixture {
+	t.Helper()
+	db := testDB(t)
+	require.NoError(t, db.AutoMigrate(&chModel.ChoreHistory{}))
+	rome, _ := time.LoadLocation("Europe/Rome")
+	f := &pushFixture{db: db, api: newMemAPI(), chores: &fakeChores{}, rome: rome,
+		now: time.Date(2026, 12, 15, 10, 0, 0, 0, rome), user: pushUser{ID: 1, CircleID: 1, Timezone: "Europe/Rome"}}
+	f.p = &pusher{db: db, chores: f.chores, baseURL: "https://dt.example", now: func() time.Time { return f.now }}
+	return f
+}
+
+func (f *pushFixture) day(day string) *time.Time {
+	d, _ := time.ParseInLocation("2006-01-02", day, f.rome)
+	return timePtr(chModel.EndOfDate(d, f.rome).UTC())
+}
+
+func (f *pushFixture) add(id int, name, due string, mutate func(*chModel.Chore)) *chModel.Chore {
+	c := &chModel.Chore{ID: id, Name: name, IsActive: true, FrequencyType: chModel.FrequencyTypeOnce,
+		AssignedTo: intPtr(1), AllDay: true, FrequencyMetadataV2: &chModel.FrequencyMetadata{Timezone: "Europe/Rome"},
+		UpdatedAt: f.now.Add(-time.Second)}
+	if due != "" {
+		c.NextDueDate = f.day(due)
+	}
+	if mutate != nil {
+		mutate(c)
+	}
+	f.chores.chores = append(f.chores.chores, c)
+	return c
+}
+
+func (f *pushFixture) complete(t *testing.T, c *chModel.Chore) {
+	t.Helper()
+	require.NoError(t, f.db.Create(&chModel.ChoreHistory{ChoreID: c.ID, CompletedBy: 1, Status: chModel.ChoreHistoryStatusCompleted,
+		PerformedAt: timePtr(f.now), DueDate: c.NextDueDate}).Error)
+}
+
+func (f *pushFixture) round(t *testing.T) roundResult {
+	t.Helper()
+	f.api.reset()
+	result, err := f.p.reconcile(context.Background(), f.user, DefaultSettings(1), f.api)
+	require.NoError(t, err)
+	return result
+}
+
+func TestReconcile(t *testing.T) {
+	t.Run("first round creates the list and the tasks, the next one writes nothing", func(t *testing.T) {
+		f := newPushFixture(t)
+		f.add(1, "Montare il video", "2026-12-16", nil)
+		f.add(2, "Di qualcun altro", "2026-12-16", func(c *chModel.Chore) { c.AssignedTo = intPtr(2) })
+		f.add(3, "Privata", "2026-12-16", func(c *chModel.Chore) { c.IsPrivate = true })
+		f.add(4, "Senza data", "", nil)
+
+		result := f.round(t)
+		require.Equal(t, 2, result.Created)
+		require.Equal(t, 2, result.Open)
+		tasks := f.api.byTitle()
+		require.Len(t, tasks, 2)
+		require.Equal(t, "2026-12-16T00:00:00.000Z", *tasks["Montare il video"].Due)
+		require.Nil(t, tasks["Senza data"].Due)
+		require.Contains(t, tasks["Montare il video"].Notes, "https://dt.example/chores/1")
+		require.NotContains(t, tasks, "Privata")
+
+		result = f.round(t)
+		require.False(t, result.wrote())
+		require.Empty(t, f.api.calls, "nothing changed: no call to Google at all")
+	})
+
+	t.Run("an edit patches the same task; the planned day moves it without touching the deadline", func(t *testing.T) {
+		f := newPushFixture(t)
+		c := f.add(1, "Montare", "2026-12-20", nil)
+		f.round(t)
+		id := f.api.byTitle()["Montare"].ID
+
+		c.Name = "Montare il video 13"
+		require.Equal(t, 1, f.round(t).Updated)
+		require.Equal(t, id, f.api.byTitle()["Montare il video 13"].ID)
+
+		c.PlannedDate = strPtr("2026-12-17")
+		require.Equal(t, 1, f.round(t).Updated)
+		task := f.api.byTitle()["Montare il video 13"]
+		require.Equal(t, id, task.ID)
+		require.Equal(t, "2026-12-17T00:00:00.000Z", *task.Due)
+		require.Contains(t, task.Notes, "Scadenza: 20/12")
+	})
+
+	t.Run("a recurring chore completed: the done occurrence is ticked, the next one is a new task", func(t *testing.T) {
+		f := newPushFixture(t)
+		c := f.add(1, "Backup", "2026-12-16", func(c *chModel.Chore) { c.FrequencyType = chModel.FrequencyTypeWeekly })
+		f.round(t)
+		first := f.api.byTitle()["Backup"].ID
+
+		f.complete(t, c)
+		c.NextDueDate = f.day("2026-12-23")
+		result := f.round(t)
+		require.Equal(t, 1, result.Completed)
+		require.Equal(t, 1, result.Created)
+		require.Equal(t, []string{"patchTask", "insertTask"}, f.api.writes())
+		require.Len(t, f.api.tasks["list-1"], 2)
+		for id, task := range f.api.tasks["list-1"] {
+			if id == first {
+				require.Equal(t, "completed", task.Status)
+			} else {
+				require.Equal(t, "needsAction", task.Status)
+				require.Equal(t, "2026-12-23T00:00:00.000Z", *task.Due)
+			}
+		}
+	})
+
+	t.Run("a one-time chore completed stays on Google as completed", func(t *testing.T) {
+		f := newPushFixture(t)
+		c := f.add(1, "Pagare F24", "2026-12-16", nil)
+		f.round(t)
+		f.complete(t, c)
+		c.IsActive = false
+		result := f.round(t)
+		require.Equal(t, 1, result.Completed)
+		require.Zero(t, result.Removed)
+		require.Equal(t, "completed", f.api.byTitle()["Pagare F24"].Status)
+		require.Zero(t, result.Open)
+	})
+
+	t.Run("archived, filtered out or deleted without completion: removed from Google", func(t *testing.T) {
+		f := newPushFixture(t)
+		c := f.add(1, "Annullata", "2026-12-16", nil)
+		f.round(t)
+		c.IsActive = false
+		require.Equal(t, 1, f.round(t).Removed)
+		require.Empty(t, f.api.byTitle())
+		var links int64
+		f.db.Model(&Link{}).Count(&links)
+		require.Zero(t, links)
+	})
+
+	t.Run("rescheduled without completion: the same task moves to the new day", func(t *testing.T) {
+		f := newPushFixture(t)
+		c := f.add(1, "Spostata", "2026-12-16", nil)
+		f.round(t)
+		id := f.api.byTitle()["Spostata"].ID
+		c.NextDueDate = f.day("2026-12-19")
+		result := f.round(t)
+		require.Equal(t, 1, result.Updated)
+		require.Zero(t, result.Created+result.Removed)
+		require.Equal(t, id, f.api.byTitle()["Spostata"].ID)
+		require.Equal(t, "2026-12-19T00:00:00.000Z", *f.api.byTitle()["Spostata"].Due)
+	})
+
+	t.Run("a task deleted on Google is not brought back; the next occurrence is", func(t *testing.T) {
+		f := newPushFixture(t)
+		c := f.add(1, "Settimanale", "2026-12-16", func(c *chModel.Chore) { c.FrequencyType = chModel.FrequencyTypeWeekly })
+		f.round(t)
+		delete(f.api.tasks["list-1"], f.api.byTitle()["Settimanale"].ID)
+
+		c.Name = "Settimanale!"
+		result := f.round(t)
+		require.Zero(t, result.Created)
+		require.Empty(t, f.api.byTitle())
+		require.False(t, f.round(t).wrote(), "and it does not try again")
+
+		f.complete(t, c)
+		c.NextDueDate = f.day("2026-12-23")
+		require.Equal(t, 1, f.round(t).Created)
+		require.Len(t, f.api.byTitle(), 1)
+	})
+
+	t.Run("the list deleted on Google: a new list with every task", func(t *testing.T) {
+		f := newPushFixture(t)
+		c := f.add(1, "Uno", "2026-12-16", nil)
+		f.add(2, "Due", "2026-12-17", nil)
+		f.round(t)
+		delete(f.api.lists, "list-1")
+		delete(f.api.tasks, "list-1")
+		c.Name = "Uno!"
+		result := f.round(t)
+		require.Equal(t, 2, result.Created)
+		var list List
+		require.NoError(t, f.db.Take(&list).Error)
+		require.NotEqual(t, "list-1", list.GoogleListID)
+		require.Len(t, f.api.byTitle(), 2)
+	})
+
+	t.Run("too many removals at once: none is done", func(t *testing.T) {
+		f := newPushFixture(t)
+		for i := 1; i <= maxDeletesPerRound+1; i++ {
+			f.add(i, fmt.Sprintf("T%d", i), "2026-12-16", func(c *chModel.Chore) { c.ProjectID = intPtr(9) })
+		}
+		f.round(t)
+		settings := DefaultSettings(1)
+		settings.ProjectIDs = []int{3} // a filter that now matches nothing
+		f.api.reset()
+		result, err := f.p.reconcile(context.Background(), f.user, settings, f.api)
+		require.ErrorIs(t, err, errTooManyRemovals)
+		require.Equal(t, maxDeletesPerRound+1, result.Held)
+		require.Empty(t, f.api.writes())
+		require.Len(t, f.api.byTitle(), maxDeletesPerRound+1)
+	})
+
+	t.Run("Google fails mid-round: what was written stays, no duplicates after", func(t *testing.T) {
+		f := newPushFixture(t)
+		for i := 1; i <= 3; i++ {
+			f.add(i, fmt.Sprintf("T%d", i), "2026-12-16", nil)
+		}
+		f.api.failOn, f.api.failErr = "insertTask", &googleError{Status: 503, Retryable: true}
+		f.api.seq = 0
+		// the first insert fails: nothing is created and the round stops
+		_, err := f.p.reconcile(context.Background(), f.user, DefaultSettings(1), f.api)
+		require.Error(t, err)
+		result := f.round(t)
+		require.Equal(t, 3, result.Created)
+		require.Len(t, f.api.byTitle(), 3)
+		require.False(t, f.round(t).wrote())
+	})
+
+	t.Run("an undo of a completion reopens the task", func(t *testing.T) {
+		f := newPushFixture(t)
+		c := f.add(1, "Ops", "2026-12-16", func(c *chModel.Chore) { c.FrequencyType = chModel.FrequencyTypeWeekly })
+		f.round(t)
+		f.complete(t, c)
+		c.NextDueDate = f.day("2026-12-23")
+		f.round(t)
+
+		require.NoError(t, f.db.Where("chore_id = ?", 1).Delete(&chModel.ChoreHistory{}).Error)
+		c.NextDueDate = f.day("2026-12-16")
+		result := f.round(t)
+		require.Equal(t, 1, result.Reopened)
+		require.Equal(t, 1, result.Removed)
+		require.Len(t, f.api.byTitle(), 1)
+		require.Equal(t, "needsAction", f.api.byTitle()["Ops"].Status)
+	})
+}
+
+func TestTasksClient(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		seen = append(seen, r.Method+" "+r.URL.Path+" "+string(body))
+		mu.Unlock()
+		switch {
+		case r.URL.Path == "/token":
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{"access_token": "access", "token_type": "Bearer", "expires_in": 3600})
+		case strings.Contains(r.URL.Path, "/busy"):
+			w.Header().Set("Retry-After", "7")
+			w.WriteHeader(http.StatusTooManyRequests)
+		case strings.Contains(r.URL.Path, "/quota"):
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(`{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}`))
+		case strings.Contains(r.URL.Path, "/denied"):
+			w.WriteHeader(http.StatusUnauthorized)
+		case r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusNotFound)
+		case r.Method == http.MethodPatch:
+			w.Write([]byte(`{"id":"t1","status":"completed","updated":"x"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	flow := newOAuthFlow("id", "secret", "https://dt.example/cb",
+		googleEndpoints{TokenURL: server.URL + "/token", TasksAPI: server.URL + "/tasks"}, nil, server.Client())
+	client := flow.tasksClient(context.Background(), "1//refresh")
+	ctx := context.Background()
+
+	_, err := client.insertTask(ctx, "busy", googleTask{})
+	var g *googleError
+	require.True(t, errors.As(err, &g))
+	require.True(t, g.Retryable)
+	require.Equal(t, 7*time.Second, g.RetryAfter)
+
+	_, err = client.patchTask(ctx, "l", "quota", map[string]string{"status": "completed"})
+	require.True(t, errors.As(err, &g))
+	require.True(t, g.Retryable, "403 rateLimitExceeded is a pause, not a refusal")
+
+	_, err = client.patchTask(ctx, "l", "denied", map[string]string{})
+	require.True(t, errors.As(err, &g))
+	require.True(t, g.Auth)
+
+	require.NoError(t, client.deleteTask(ctx, "l", "gone"), "deleting a task already gone is fine")
+	exists, err := client.listExists(ctx, "gone")
+	require.NoError(t, err)
+	require.False(t, exists)
+
+	updated, err := client.patchTask(ctx, "l", "t1", map[string]string{"status": "completed"})
+	require.NoError(t, err)
+	require.Equal(t, "completed", updated.Status)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Contains(t, seen, `PATCH /tasks/lists/l/tasks/t1 {"status":"completed"}`, "completing sends only the status")
+	for _, line := range seen {
+		require.NotContains(t, line, "1//refresh", "the refresh token goes only to the token endpoint")
+	}
+}
+
+func TestWorker(t *testing.T) {
+	setup := func(t *testing.T) (*harness, *memAPI) {
+		x := newHarness(t, fullConfig(t))
+		require.NoError(t, x.db.AutoMigrate(&chModel.ChoreHistory{}, &uModel.User{}))
+		require.NoError(t, x.db.Create(&uModel.User{ID: 1, Username: "ale", CircleID: 1, Timezone: "Europe/Rome"}).Error)
+		require.NoError(t, x.db.Create(&chModel.Chore{ID: 1, Name: "Montare", CircleID: 1, CreatedBy: 1, IsActive: true,
+			FrequencyType: chModel.FrequencyTypeOnce, AssignedTo: intPtr(1), NextDueDate: timePtr(time.Now().Add(48 * time.Hour))}).Error)
+		sealed, err := x.h.sealer.seal(1, "1//refresh-secret")
+		require.NoError(t, err)
+		require.NoError(t, x.db.Create(&Account{UserID: 1, Email: "ale@example.com", RefreshTokenEnc: sealed,
+			Status: StatusConnected, ConnectedAt: time.Now()}).Error)
+		api := newMemAPI()
+		x.h.worker.newAPI = func(token string) tasksAPI {
+			require.Equal(t, "1//refresh-secret", token)
+			return api
+		}
+		return x, api
+	}
+	ctx := context.Background()
+
+	t.Run("off until turned on, then pushes and records the round", func(t *testing.T) {
+		x, api := setup(t)
+		require.NoError(t, x.h.worker.runUser(ctx, 1, true))
+		require.Empty(t, api.calls, "the push is off")
+
+		res := x.do(t, http.MethodPut, "/settings", 1, `{"enabled":true,"includeUndated":true,"includeRecurring":true}`)
+		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+		require.NoError(t, x.h.worker.runUser(ctx, 1, false))
+		require.Len(t, api.byTitle(), 1)
+
+		var account Account
+		require.NoError(t, x.db.Take(&account, "user_id = 1").Error)
+		require.NotNil(t, account.LastSyncAt)
+		require.Equal(t, 1, account.SyncedCount)
+		require.Nil(t, account.LastError)
+
+		api.reset()
+		require.NoError(t, x.h.worker.runUser(ctx, 1, false))
+		require.Empty(t, api.calls, "nothing changed in Donetick: Google is not even read")
+
+		status := x.do(t, http.MethodGet, "", 1, "").Body.String()
+		require.Contains(t, status, `"syncedCount":1`)
+		require.Contains(t, status, `"pushAvailable":true`)
+	})
+
+	t.Run("a refused token stops the push until Google is connected again", func(t *testing.T) {
+		x, api := setup(t)
+		require.Equal(t, http.StatusOK, x.do(t, http.MethodPut, "/settings", 1, `{"enabled":true,"includeUndated":true}`).Code)
+		api.failOn, api.failErr = "createList", &googleError{Status: 401, Auth: true}
+		require.Error(t, x.h.worker.runUser(ctx, 1, true))
+		var account Account
+		require.NoError(t, x.db.Take(&account, "user_id = 1").Error)
+		require.Equal(t, StatusReconnect, account.Status)
+		require.NotNil(t, account.LastError)
+
+		api.reset()
+		require.NoError(t, x.h.worker.runUser(ctx, 1, true))
+		require.Empty(t, api.calls)
+		require.Contains(t, x.do(t, http.MethodGet, "", 1, "").Body.String(), StatusReconnect)
+	})
+
+	t.Run("Google busy: the worker waits before trying again", func(t *testing.T) {
+		x, api := setup(t)
+		require.Equal(t, http.StatusOK, x.do(t, http.MethodPut, "/settings", 1, `{"enabled":true,"includeUndated":true}`).Code)
+		api.failOn, api.failErr = "createList", &googleError{Status: 429, Retryable: true, RetryAfter: 10 * time.Minute}
+		require.Error(t, x.h.worker.runUser(ctx, 1, false))
+		api.reset()
+		require.NoError(t, x.h.worker.runUser(ctx, 1, false))
+		require.Empty(t, api.calls, "still waiting")
+		require.NoError(t, x.h.worker.runUser(ctx, 1, true), "sync now does not wait")
+		require.Len(t, api.byTitle(), 1)
+	})
+
+	t.Run("disconnecting turns the push off and forgets list and links", func(t *testing.T) {
+		x, api := setup(t)
+		require.Equal(t, http.StatusOK, x.do(t, http.MethodPut, "/settings", 1, `{"enabled":true,"includeUndated":true}`).Code)
+		require.NoError(t, x.h.worker.runUser(ctx, 1, true))
+		require.Equal(t, http.StatusOK, x.do(t, http.MethodDelete, "", 1, "").Code)
+		for _, model := range []any{&Account{}, &List{}, &Link{}} {
+			var count int64
+			x.db.Model(model).Count(&count)
+			require.Zero(t, count, "%T", model)
+		}
+		settings, _ := x.h.loadSettings(ctx, 1)
+		require.False(t, settings.Enabled)
+		require.Len(t, api.byTitle(), 1, "the tasks stay on Google")
+	})
+}

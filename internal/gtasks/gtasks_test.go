@@ -387,7 +387,7 @@ func TestHandlerSettings(t *testing.T) {
 	res := x.do(t, http.MethodGet, "", 1, "")
 	require.Contains(t, res.Body.String(), `"includeUndated":true`)
 
-	require.Equal(t, http.StatusBadRequest, x.do(t, http.MethodPut, "/settings", 1, `{"enabled":true}`).Code)
+	require.Equal(t, http.StatusConflict, x.do(t, http.MethodPut, "/settings", 1, `{"enabled":true}`).Code, "no account: the push cannot be turned on")
 	require.Equal(t, http.StatusBadRequest, x.do(t, http.MethodPut, "/settings", 1, `{"horizonDays":0}`).Code)
 	require.Equal(t, http.StatusBadRequest, x.do(t, http.MethodPut, "/settings", 1, `{"token":"x"}`).Code)
 

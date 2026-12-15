@@ -185,6 +185,8 @@ func (s *DeletionService) deleteUserAccount(ctx context.Context, userID int, tra
 		{"api_tokens", s.deleteAPITokens},
 		{"gtasks_accounts", s.deleteGoogleTasksAccount}, // fork alexdev
 		{"gtasks_settings", s.deleteGoogleTasksSettings},
+		{"gtasks_lists", s.deleteGoogleTasksLists},
+		{"gtasks_links", s.deleteGoogleTasksLinks},
 		{"password_reset_tokens", s.deletePasswordResetTokens},
 		{"user_notification_targets", s.deleteNotificationTargets},
 		{"notifications", s.deleteNotifications},
@@ -343,6 +345,14 @@ func (s *DeletionService) deleteGoogleTasksAccount(tx *gorm.DB, userID int) (int
 
 func (s *DeletionService) deleteGoogleTasksSettings(tx *gorm.DB, userID int) (int, error) {
 	return s.safeDelete(tx, "DELETE FROM gtasks_settings WHERE user_id = ?", userID)
+}
+
+func (s *DeletionService) deleteGoogleTasksLists(tx *gorm.DB, userID int) (int, error) {
+	return s.safeDelete(tx, "DELETE FROM gtasks_lists WHERE user_id = ?", userID)
+}
+
+func (s *DeletionService) deleteGoogleTasksLinks(tx *gorm.DB, userID int) (int, error) {
+	return s.safeDelete(tx, "DELETE FROM gtasks_links WHERE user_id = ?", userID)
 }
 
 func (s *DeletionService) deletePasswordResetTokens(tx *gorm.DB, userID int) (int, error) {
