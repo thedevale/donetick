@@ -69,6 +69,29 @@ func TestParseLegacyMetadata(t *testing.T) {
 		}, got.Source)
 	})
 
+	t.Run("My-Invoices renewal review keeps its full id", func(t *testing.T) {
+		got := ParseLegacyMetadata("Controllare le unioni nelle Segnalazioni. La spunta archivia gli avvisi esaminati senza modificare le fatture.\n" +
+			"https://my-invoices.example/admin/renewals/service/1?tab=flags\n" +
+			"my-invoices:renewal:1:review · ref:0b18a968a0db78cb8e39b328")
+		require.Equal(t, &ChoreSource{
+			System: "my-invoices", ExternalID: "renewal:1:review",
+			URL: "https://my-invoices.example/admin/renewals/service/1?tab=flags", CompletionMode: "bidirectional",
+		}, got.Source)
+	})
+
+	t.Run("Review Server activity opens the page of its Apri line", func(t *testing.T) {
+		got := ParseLegacyMetadata(`<p>Silksong · fase Montaggio</p><p>Scadenza ufficiale: 06/01 (dal piano di uscita).</p>` +
+			`<p>Se la completi su Donetick si chiude solo se il gate del video è passato.</p>` +
+			`<p>Apri: <a href="https://app.notion.example/p/E05-42c6">https://app.notion.example/p/E05-42c6</a></p>` +
+			`<p><small>ID Review Server: review-server:attivita:42c6c96e-edf3-812c</small></p>`)
+		require.Equal(t, &ChoreSource{
+			System: "review-server", ExternalID: "attivita:42c6c96e-edf3-812c",
+			URL: "https://app.notion.example/p/E05-42c6", CompletionMode: "source_verified",
+		}, got.Source)
+		require.Equal(t, "explicit", got.DueOrigin)
+		require.Equal(t, "06/01 (dal piano di uscita).", got.DueReason)
+	})
+
 	t.Run("links alone are not a source", func(t *testing.T) {
 		require.True(t, ParseLegacyMetadata(anytypeList).IsEmpty())
 		require.True(t, ParseLegacyMetadata("<p>Dopo la conclusione di Ocarina of Time.</p>").IsEmpty())

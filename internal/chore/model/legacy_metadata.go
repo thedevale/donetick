@@ -32,11 +32,12 @@ var (
 	legacyHref       = regexp.MustCompile(`(?i)<a\s[^>]*href\s*=\s*"([^"]+)"`)
 	legacyBareURL    = regexp.MustCompile(`(?i)\b(?:https?|anytype)://[^\s<>"]+`)
 	legacyReview     = regexp.MustCompile(`\breview-server:([A-Za-z0-9][^\s<>"]*)`)
-	legacyInvoices   = regexp.MustCompile(`\bmy-invoices:([a-z_-]+):(\d+)\b`)
+	legacyInvoices   = regexp.MustCompile(`\bmy-invoices:([a-z_-]+):(\d+)([^\s<>"·]*)`)
 	legacyAnyType    = regexp.MustCompile(`\banytype:(task|object|[a-z_-]+):([a-z0-9]{20,})\b`)
 	legacyDue        = regexp.MustCompile(`(?i)^\s*scadenza\s+(derivata|esplicita|ufficiale)\s*:\s*(.+)$`)
-	legacyClosesSelf = regexp.MustCompile(`(?i)si chiude da sol|si aggiorna da sol|si chiude quando`)
-	legacyTickCloses = regexp.MustCompile(`(?i)la spunta (completa|chiude)`)
+	legacyClosesSelf = regexp.MustCompile(`(?i)si chiude da sol|si aggiorna da sol|si chiude quando|si chiude solo se`)
+	legacyTickCloses = regexp.MustCompile(`(?i)la spunta (completa|chiude|archivia)`)
+	legacyOpenLine   = regexp.MustCompile(`(?i)^apri\s*:`)
 )
 
 func legacyLines(description string) []string {
@@ -82,6 +83,20 @@ func firstURL(urls []string, match func(string) bool) string {
 	return ""
 }
 
+// openLineURL is the link of the "Apri: …" line, where integrations put the
+// page of the item; without one, the first web link.
+func openLineURL(lines, urls []string) string {
+	for _, line := range lines {
+		if !legacyOpenLine.MatchString(line) {
+			continue
+		}
+		if url := firstURL(urls, func(url string) bool { return strings.Contains(line, url) }); url != "" {
+			return url
+		}
+	}
+	return firstURL(urls, func(url string) bool { return strings.HasPrefix(url, "http") })
+}
+
 func truncateRunes(value string, max int) string {
 	if utf8.RuneCountInString(value) <= max {
 		return value
@@ -109,9 +124,7 @@ func ParseLegacyMetadata(description string) LegacyMetadata {
 			candidates = append(candidates, &ChoreSource{
 				System:     "review-server",
 				ExternalID: externalID,
-				URL: firstURL(urls, func(url string) bool {
-					return strings.HasPrefix(url, "http") && !strings.Contains(url, "notion.") && !strings.Contains(url, "n8n.")
-				}),
+				URL:        openLineURL(lines, urls),
 			})
 			evidence = append(evidence, line)
 		}
@@ -119,7 +132,7 @@ func ParseLegacyMetadata(description string) LegacyMetadata {
 			number := match[2]
 			candidates = append(candidates, &ChoreSource{
 				System:     "my-invoices",
-				ExternalID: match[1] + ":" + number,
+				ExternalID: match[1] + ":" + number + strings.TrimRight(match[3], ".,;)"),
 				URL: firstURL(urls, func(url string) bool {
 					return strings.HasPrefix(url, "http") && strings.Contains(url, "/"+number)
 				}),
