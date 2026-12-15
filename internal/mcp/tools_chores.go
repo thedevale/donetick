@@ -119,7 +119,7 @@ var choreTools = []tool{
 	{
 		Name:        "create_chore",
 		Title:       "Create chore",
-		Description: "Create a chore. Unless told otherwise it is a one-time chore assigned to the owner of the API token. Give dueDate as a day (YYYY-MM-DD) unless the user named a time. Returns the id of the new chore.",
+		Description: "Create a chore. Unless told otherwise it is a one-time chore assigned to the owner of the API token. Give dueDate as a day (YYYY-MM-DD) unless the user named a time. When the user says when they will do it, as opposed to when it is due, that day goes in plannedDate. Returns the id of the new chore.",
 		InputSchema: inputs(choreProperties, "name"),
 		Annotations: additive,
 		run:         createChore,
@@ -127,7 +127,7 @@ var choreTools = []tool{
 	{
 		Name:        "update_chore",
 		Title:       "Update chore",
-		Description: "Change a chore. Only the fields that are given change; the rest keep their current value. Only the chore's creator or a circle admin may update it, and a chore triggered by a thing only the owner of that thing. dueDate as a day makes the chore all-day, as a timestamp gives it a time, and null removes the due date.",
+		Description: "Change a chore. Only the fields that are given change; the rest keep their current value. Only the chore's creator or a circle admin may update it, and a chore triggered by a thing only the owner of that thing. dueDate as a day makes the chore all-day, as a timestamp gives it a time, and null removes the due date. plannedDate is changed or removed (\"\") on its own, without touching dueDate.",
 		InputSchema: inputs(choreProperties.with(schema{"id": property("integer", choreIDHelp)}), "id"),
 		Annotations: overwriting,
 		run:         updateChore,
@@ -353,7 +353,7 @@ var choreProperties = schema{
 	"dueReason":   property("string", "Why a derived due date is what it is, up to 500 characters. \"\" clears it."),
 	"eventAt":     property("string", "When the event the chore is about happens (a live, a meeting), apart from dueDate. "+timestampHelp+" \"\" clears it."),
 	"eventAllDay": property("boolean", "The event lasts the whole day of eventAt."),
-	"plannedDate": property("string", "Day the work is planned for, YYYY-MM-DD, apart from dueDate (the deadline). \"\" clears it."),
+	"plannedDate": property("string", "Day the user plans to work on the chore, YYYY-MM-DD. It is not the deadline: setting, changing or clearing it never moves dueDate, and changing dueDate never touches it. It may fall before or after dueDate. Leave it out to keep it, \"\" removes it."),
 }
 
 // choreArguments are the arguments of create_chore and update_chore. They are
