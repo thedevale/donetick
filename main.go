@@ -26,6 +26,7 @@ import (
 	dRepo "donetick.com/core/internal/device/repo"
 	"donetick.com/core/internal/email"
 	"donetick.com/core/internal/events"
+	"donetick.com/core/internal/gtasks"
 	label "donetick.com/core/internal/label"
 	lRepo "donetick.com/core/internal/label/repo"
 	"donetick.com/core/internal/mcp"
@@ -226,6 +227,9 @@ func main() {
 		// MCP server
 		fx.Provide(mcp.NewHandler),
 
+		// fork alexdev: Google Tasks
+		fx.Provide(gtasks.NewHandler),
+
 		// fx.Invoke(RunApp),
 		fx.Invoke(
 			chore.Routes,
@@ -242,6 +246,7 @@ func main() {
 			project.Routes,
 			filter.Routes,
 			mcp.Routes,
+			gtasks.Routes,
 
 			storage.Routes,
 			frontend.Routes,

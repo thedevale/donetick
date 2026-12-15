@@ -79,3 +79,20 @@ func TestScopedTokenEnforcementAndLegacyMigration(t *testing.T) {
 	require.Error(t, users.UpdateAPIToken(t.Context(), 1, fmt.Sprint(token.ID), uRepo.APITokenOptions{Scopes: []string{"chores:read"}, ExpiresAt: &future}))
 	require.Equal(t, 401, request("GET", "/api/v1/chores/", "legacy-secret"))
 }
+
+// fork alexdev: Google Tasks is for the signed-in user only. No API token
+// scope reaches it, so neither tokens nor MCP can read its status or start a
+// consent.
+func TestGoogleTasksRoutesHaveNoTokenScope(t *testing.T) {
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/integrations/google-tasks"},
+		{http.MethodPut, "/api/v1/integrations/google-tasks/settings"},
+		{http.MethodPost, "/api/v1/integrations/google-tasks/connect"},
+		{http.MethodDelete, "/api/v1/integrations/google-tasks"},
+		{http.MethodGet, "/api/v1/integrations/google-tasks/preview"},
+	} {
+		if scope := requiredTokenScope(route.method, route.path); scope != "" {
+			t.Errorf("%s %s maps to token scope %q", route.method, route.path, scope)
+		}
+	}
+}

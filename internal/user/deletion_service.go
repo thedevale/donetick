@@ -183,6 +183,8 @@ func (s *DeletionService) deleteUserAccount(ctx context.Context, userID int, tra
 	}{
 		{"mfa_sessions", s.deleteMFASessions},
 		{"api_tokens", s.deleteAPITokens},
+		{"gtasks_accounts", s.deleteGoogleTasksAccount}, // fork alexdev
+		{"gtasks_settings", s.deleteGoogleTasksSettings},
 		{"password_reset_tokens", s.deletePasswordResetTokens},
 		{"user_notification_targets", s.deleteNotificationTargets},
 		{"notifications", s.deleteNotifications},
@@ -331,6 +333,16 @@ func (s *DeletionService) deleteMFASessions(tx *gorm.DB, userID int) (int, error
 
 func (s *DeletionService) deleteAPITokens(tx *gorm.DB, userID int) (int, error) {
 	return s.safeDelete(tx, "DELETE FROM api_tokens WHERE user_id = ?", userID)
+}
+
+// fork alexdev: the Google Tasks token and settings. The grant at Google is
+// not revoked here: the user removes it from their Google account.
+func (s *DeletionService) deleteGoogleTasksAccount(tx *gorm.DB, userID int) (int, error) {
+	return s.safeDelete(tx, "DELETE FROM gtasks_accounts WHERE user_id = ?", userID)
+}
+
+func (s *DeletionService) deleteGoogleTasksSettings(tx *gorm.DB, userID int) (int, error) {
+	return s.safeDelete(tx, "DELETE FROM gtasks_settings WHERE user_id = ?", userID)
 }
 
 func (s *DeletionService) deletePasswordResetTokens(tx *gorm.DB, userID int) (int, error) {

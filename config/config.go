@@ -47,6 +47,7 @@ type Config struct {
 	FCM                    FCMConfig           `mapstructure:"fcm" yaml:"fcm"`
 	Bridge                 BridgeConfig        `mapstructure:"bridge" yaml:"bridge"`
 	MCP                    MCPConfig           `mapstructure:"mcp" yaml:"mcp"`
+	GoogleTasks            GoogleTasksConfig   `mapstructure:"google_tasks" yaml:"google_tasks"` // fork alexdev
 	FeatureLimits          FeatureLimitsConfig `mapstructure:"feature_limits" yaml:"feature_limits"`
 	Storage                StorageConfig       `mapstructure:"storage" yaml:"storage"`
 	SingleCircleInstance   bool                `mapstructure:"single_circle_instance" yaml:"single_circle_instance"`
@@ -214,6 +215,23 @@ type BridgeConfig struct {
 // MCPConfig controls the built-in Model Context Protocol server, which lets AI
 // assistants work with chores, labels, projects, filters and things through
 // the /mcp endpoint using a Donetick API token. It is off unless enabled.
+// GoogleTasksConfig turns on the personal Google Tasks integration (fork
+// alexdev). Only the users listed in AllowedUserIDs see it. ClientSecret and
+// EncryptionKey are secrets: give them through DT_GOOGLE_TASKS_CLIENT_SECRET
+// and DT_GOOGLE_TASKS_ENCRYPTION_KEY rather than the YAML file. They are never
+// logged nor returned by an API.
+type GoogleTasksConfig struct {
+	Enabled        bool   `mapstructure:"enabled" yaml:"enabled"`
+	AllowedUserIDs []int  `mapstructure:"allowed_user_ids" yaml:"allowed_user_ids"`
+	ClientID       string `mapstructure:"client_id" yaml:"client_id"`
+	ClientSecret   string `json:"-" mapstructure:"client_secret" yaml:"client_secret"`
+	// EncryptionKey is 32 random bytes, base64: it encrypts the Google
+	// refresh tokens stored in the database.
+	EncryptionKey string `json:"-" mapstructure:"encryption_key" yaml:"encryption_key"`
+	// RedirectURL defaults to <server.public_host>/api/v1/integrations/google-tasks/callback.
+	RedirectURL string `mapstructure:"redirect_url" yaml:"redirect_url"`
+}
+
 type MCPConfig struct {
 	Enabled bool `mapstructure:"enabled" yaml:"enabled"`
 }
@@ -379,6 +397,17 @@ func configEnvironmentOverrides(config *Config) {
 	}
 	if os.Getenv("DONETICK_DISABLE_SIGNUP") == "true" {
 		config.IsUserCreationDisabled = true
+	}
+
+	// fork alexdev: Google Tasks secrets come from the environment.
+	for name, field := range map[string]*string{
+		"DT_GOOGLE_TASKS_CLIENT_ID":      &config.GoogleTasks.ClientID,
+		"DT_GOOGLE_TASKS_CLIENT_SECRET":  &config.GoogleTasks.ClientSecret,
+		"DT_GOOGLE_TASKS_ENCRYPTION_KEY": &config.GoogleTasks.EncryptionKey,
+	} {
+		if value := os.Getenv(name); value != "" {
+			*field = value
+		}
 	}
 
 	// Logging environment overrides

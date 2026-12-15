@@ -150,6 +150,63 @@ Campi opzionali, solo informativi: non cambiano completamento, ricorrenze, scade
   stato della sincronizzazione, origine e motivo della scadenza, evento, giorno pianificato);
   nell'editor "Pianificazione" con giorno pianificato ed evento. L'editor non manda mai `source`.
 
+## Cosa cambia: Google Tasks (in corso)
+
+Integrazione personale: le attività assegnate a te finiscono in una lista "Donetick" di
+Google Tasks (e quindi in Google Calendar). Da Google non si crea nulla.
+
+Primo passo, già pronto:
+
+- collegamento dell'account Google (OAuth con PKCE e `state` firmato e monouso);
+- refresh token cifrato con AES-256-GCM;
+- filtri: progetti, attività senza data, ricorrenti, orizzonte, estratto della descrizione;
+- **anteprima**: cosa andrebbe su Google e cosa resta fuori, con il motivo. Non scrive nulla.
+
+L'invio vero e la lettura da Google arrivano nei passi successivi, dopo l'anteprima.
+
+| Rotta | Cosa fa |
+|---|---|
+| `GET /api/v1/integrations/google-tasks` | stato: configurato, account (solo email e date), impostazioni |
+| `PUT /api/v1/integrations/google-tasks/settings` | filtri; `enabled: true` per ora è rifiutato |
+| `POST /api/v1/integrations/google-tasks/connect` | URL del consenso Google |
+| `GET /api/v1/integrations/google-tasks/callback` | ritorno da Google (senza sessione: vale lo `state`) |
+| `DELETE /api/v1/integrations/google-tasks` | revoca su Google e cancella il token; lista e task restano |
+| `GET /api/v1/integrations/google-tasks/preview` | anteprima (dry-run) |
+
+Le rotte rispondono 404 a chi non è in `allowed_user_ids`. Non sono nella mappa degli scope dei
+token API, quindi né i token né l'MCP le raggiungono. Nessun token compare in risposte o log.
+
+### Configurazione
+
+```yaml
+google_tasks:
+  enabled: true
+  allowed_user_ids: [1]
+  client_id: "123-abc.apps.googleusercontent.com"
+  # redirect_url: predefinito <server.public_host>/api/v1/integrations/google-tasks/callback
+```
+
+I segreti vanno nell'ambiente del container, non nel file YAML:
+
+- `DT_GOOGLE_TASKS_CLIENT_SECRET`: il segreto del client OAuth;
+- `DT_GOOGLE_TASKS_ENCRYPTION_KEY`: 32 byte casuali in base64 (`openssl rand -base64 32`). Senza
+  questa chiave i token salvati non si aprono: va tenuta insieme ai backup, ma non dentro.
+
+### Creare il client OAuth (una volta)
+
+1. [console.cloud.google.com](https://console.cloud.google.com): nuovo progetto, per esempio "Donetick".
+2. *API e servizi → Libreria*: abilita **Google Tasks API**.
+3. *Google Auth Platform*:
+   - *Branding*: nome dell'app e la tua email;
+   - *Pubblico*: **Esterno**, poi **Pubblica app** (*In produzione*). In stato *Test* Google fa
+     scadere il permesso dopo 7 giorni. Senza verifica Google mostra "app non verificata": per uso
+     personale va bene (*Avanzate → Vai a Donetick*).
+4. *Client → Crea client → Applicazione web*. URI di reindirizzamento autorizzato:
+   `https://<il tuo host>/api/v1/integrations/google-tasks/callback`.
+5. Copia ID client e segreto: l'ID va in `client_id`, il segreto in `DT_GOOGLE_TASKS_CLIENT_SECRET`.
+
+Permessi chiesti: `tasks`, più `openid` ed `email` solo per mostrare quale account è collegato.
+
 ## Immagine Docker
 
 La GitHub Action `.github/workflows/alexdev-image.yml`:

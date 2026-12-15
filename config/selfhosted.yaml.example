@@ -126,3 +126,11 @@ bridge:
 # API token.
 mcp:
   enabled: false
+
+# fork alexdev: personal Google Tasks integration (docs/FORK-ALEXDEV.md).
+# Secrets go in the environment: DT_GOOGLE_TASKS_CLIENT_SECRET and
+# DT_GOOGLE_TASKS_ENCRYPTION_KEY.
+google_tasks:
+  enabled: false
+  allowed_user_ids: []
+  client_id: ""
