@@ -188,7 +188,8 @@ integrazioni, sincronizzazione Google Tasks):
 1. Donetick accetta i campi (REST, lite, MCP, sync) e li mostra nel dettaglio in un riquadro
    "Fonte" (sistema, link all'originale, origine della scadenza e motivo, evento,
    pianificazione, stato della sincronizzazione).
-2. Migrazione dati **in sola lettura per primo**: un comando di dry-run riconosce nelle
+2. Migrazione dati **in sola lettura per primo**: il dry-run (`GET /api/v1/chores/metadata-backfill`,
+   tool MCP `preview_metadata_backfill`) riconosce nelle
    descrizioni `review-server:todo:<id>`, `my-invoices:project:<n>`, `objectId=` AnyType,
    `Scadenza derivata/esplicita` e stampa cosa valorizzerebbe. Si applica solo dopo il tuo ok,
    scrivendo **solo** le colonne nuove (descrizioni intatte).

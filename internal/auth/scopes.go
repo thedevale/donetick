@@ -56,7 +56,7 @@ func requiredTokenScope(method, route string) string {
 			return "profile:read"
 		case "/eapi/v1/circle/members", "/api/v1/users/", "/api/v1/circles/members", "/api/v1/circles/":
 			return "circle:read"
-		case "/eapi/v1/chore", "/api/v1/chores/", "/api/v1/chores/archived", "/api/v1/chores/history", "/api/v1/chores/:id", "/api/v1/chores/:id/details", "/api/v1/chores/:id/history", "/api/v1/chores/:id/timer":
+		case "/eapi/v1/chore", "/api/v1/chores/", "/api/v1/chores/archived", "/api/v1/chores/history", "/api/v1/chores/:id", "/api/v1/chores/:id/details", "/api/v1/chores/:id/history", "/api/v1/chores/:id/timer", "/api/v1/chores/by-source", "/api/v1/chores/metadata-backfill":
 			return "chores:read"
 		case "/eapi/v1/things/:id/state/change", "/eapi/v1/things/:id/state":
 			// These GET endpoints mutate the thing's state, so they require write access.
@@ -96,7 +96,7 @@ func requiredTokenScope(method, route string) string {
 		return "projects:write"
 	case "DELETE /api/v1/projects/:id", "DELETE /api/v1/projects/:id/sections/:sectionId":
 		return "projects:delete"
-	case "POST /eapi/v1/chore", "PUT /eapi/v1/chore/:id", "POST /api/v1/chores/", "POST /api/v1/chores/bulk", "PUT /api/v1/chores/", "PUT /api/v1/chores/:id/priority", "PUT /api/v1/chores/:id/assignee", "PUT /api/v1/chores/:id/dueDate", "PUT /api/v1/chores/:id/archive", "PUT /api/v1/chores/:id/unarchive":
+	case "POST /eapi/v1/chore", "PUT /eapi/v1/chore/:id", "POST /api/v1/chores/", "POST /api/v1/chores/bulk", "PUT /api/v1/chores/", "PUT /api/v1/chores/:id/priority", "PUT /api/v1/chores/:id/assignee", "PUT /api/v1/chores/:id/dueDate", "PUT /api/v1/chores/:id/archive", "PUT /api/v1/chores/:id/unarchive", "POST /api/v1/chores/metadata-backfill":
 		return "chores:write"
 	case "POST /eapi/v1/chore/:id/complete", "POST /api/v1/chores/:id/do", "POST /api/v1/chores/:id/skip", "PUT /api/v1/chores/:id/start", "PUT /api/v1/chores/:id/pause", "PUT /api/v1/chores/:id/timer/reset", "PUT /api/v1/chores/:id/subtask":
 		return "chores:execute"

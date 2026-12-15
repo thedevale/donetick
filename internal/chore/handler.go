@@ -314,33 +314,34 @@ func (h *Handler) signAttachments(c *gin.Context, attachments []storageModel.Sto
 
 // region: request models
 type ChoreReq struct {
-	CompletionActions    *[]chModel.CompletionAction   `json:"completionActions"`
-	Actions              *[]chModel.ChoreAction        `json:"actions"` // fork alexdev: absent or null keeps the current actions on update, [] removes them
-	ID                   int                           `json:"id"`
-	Name                 string                        `json:"name" binding:"required"`
-	FrequencyType        chModel.FrequencyType         `json:"frequencyType" binding:"required,oneof=once daily weekly monthly yearly adaptive interval days_of_the_week day_of_the_month trigger no_repeat always"`
-	Frequency            *int                          `json:"frequency" binding:"omitempty"`
-	FrequencyMetadata    *chModel.FrequencyMetadata    `json:"frequencyMetadata,omitempty"`
-	NextDueDate          *time.Time                    `json:"nextDueDate" binding:"omitempty,required_with=IsRolling"` // Next due date in RFC3339 format, or YYYY-MM-DD for an all-day chore
-	AllDay               *bool                         `json:"allDay"`                                                  // Due on a day, without a time. Left out: kept on update when the due date is not given, otherwise true only for 23:59:59 local time
-	IsRolling            bool                          `json:"isRolling"`
-	AssignedTo           *int                          `json:"assignedTo" binding:"omitempty"`
-	Assignees            []chModel.ChoreAssignees      `json:"assignees" binding:"dive"`
-	AssignStrategy       chModel.AssignmentStrategy    `json:"assignStrategy" binding:"required,oneof=no_assignee least_assigned least_completed random keep_last_assigned random_except_last_assigned round_robin"`
-	AssignmentRotation   *chModel.AssignmentRotation   `json:"assignmentRotation"`
-	IsActive             *bool                         `json:"isActive" binding:"omitempty"`
-	Notification         bool                          `json:"notification"`
-	NotificationMetadata *chModel.NotificationMetadata `json:"notificationMetadata"`
-	LabelsV2             *[]lModel.LabelReq            `json:"labelsV2" binding:"omitempty,unique=LabelID,dive"`
-	UpdatedAt            *time.Time                    `json:"updatedAt"`
-	Priority             *int                          `json:"priority" binding:"omitempty"`
-	CompletionWindow     *int                          `json:"completionWindow" binding:"omitempty"`
-	Points               *int                          `json:"points" binding:"omitempty"`
-	Description          *string                       `json:"description" binding:"omitempty"`
-	SubTasks             *[]stModel.SubTask            `json:"subTasks" binding:"omitempty,dive"`
-	RequireApproval      bool                          `json:"requireApproval" binding:"omitempty"`
-	IsPrivate            *bool                         `json:"isPrivate" binding:"omitempty"`
-	ProjectID            *int                          `json:"projectId" binding:"omitempty"`
+	CompletionActions          *[]chModel.CompletionAction   `json:"completionActions"`
+	Actions                    *[]chModel.ChoreAction        `json:"actions"` // fork alexdev: absent or null keeps the current actions on update, [] removes them
+	chModel.ChoreMetadataPatch                               // fork alexdev: source, dueOrigin, dueReason, eventAt, eventAllDay, plannedDate (see metadata.go)
+	ID                         int                           `json:"id"`
+	Name                       string                        `json:"name" binding:"required"`
+	FrequencyType              chModel.FrequencyType         `json:"frequencyType" binding:"required,oneof=once daily weekly monthly yearly adaptive interval days_of_the_week day_of_the_month trigger no_repeat always"`
+	Frequency                  *int                          `json:"frequency" binding:"omitempty"`
+	FrequencyMetadata          *chModel.FrequencyMetadata    `json:"frequencyMetadata,omitempty"`
+	NextDueDate                *time.Time                    `json:"nextDueDate" binding:"omitempty,required_with=IsRolling"` // Next due date in RFC3339 format, or YYYY-MM-DD for an all-day chore
+	AllDay                     *bool                         `json:"allDay"`                                                  // Due on a day, without a time. Left out: kept on update when the due date is not given, otherwise true only for 23:59:59 local time
+	IsRolling                  bool                          `json:"isRolling"`
+	AssignedTo                 *int                          `json:"assignedTo" binding:"omitempty"`
+	Assignees                  []chModel.ChoreAssignees      `json:"assignees" binding:"dive"`
+	AssignStrategy             chModel.AssignmentStrategy    `json:"assignStrategy" binding:"required,oneof=no_assignee least_assigned least_completed random keep_last_assigned random_except_last_assigned round_robin"`
+	AssignmentRotation         *chModel.AssignmentRotation   `json:"assignmentRotation"`
+	IsActive                   *bool                         `json:"isActive" binding:"omitempty"`
+	Notification               bool                          `json:"notification"`
+	NotificationMetadata       *chModel.NotificationMetadata `json:"notificationMetadata"`
+	LabelsV2                   *[]lModel.LabelReq            `json:"labelsV2" binding:"omitempty,unique=LabelID,dive"`
+	UpdatedAt                  *time.Time                    `json:"updatedAt"`
+	Priority                   *int                          `json:"priority" binding:"omitempty"`
+	CompletionWindow           *int                          `json:"completionWindow" binding:"omitempty"`
+	Points                     *int                          `json:"points" binding:"omitempty"`
+	Description                *string                       `json:"description" binding:"omitempty"`
+	SubTasks                   *[]stModel.SubTask            `json:"subTasks" binding:"omitempty,dive"`
+	RequireApproval            bool                          `json:"requireApproval" binding:"omitempty"`
+	IsPrivate                  *bool                         `json:"isPrivate" binding:"omitempty"`
+	ProjectID                  *int                          `json:"projectId" binding:"omitempty"`
 	// SectionID places a new chore directly into one of projectId's board
 	// columns. Ignored when ProjectID is nil; a chore without a section falls
 	// back to the project's first one when rendered.
@@ -686,6 +687,11 @@ func (h *Handler) createChore(c *gin.Context, currentUser *uModel.UserDetails, c
 	if err := normalizeChoreActions(choreReq.Actions); err != nil {
 		return 400, gin.H{"error": err.Error()}
 	}
+	// fork alexdev: structured metadata, with a source id unique in the circle.
+	metadata, status, body := h.applyMetadataPatch(c, currentUser.CircleID, 0, chModel.ChoreMetadata{}, choreReq.ChoreMetadataPatch)
+	if status != 0 {
+		return status, body
+	}
 	warnings := setCreateChoreDefaults(&choreReq)
 
 	// The client sends the first due date directly, so it is the one occurrence
@@ -752,6 +758,7 @@ func (h *Handler) createChore(c *gin.Context, currentUser *uModel.UserDetails, c
 	if choreReq.Actions != nil {
 		createdChore.Actions = *choreReq.Actions
 	}
+	createdChore.ChoreMetadata = metadata
 	assigneeIDs := make([]int, 0, len(choreReq.Assignees))
 	for _, assignee := range choreReq.Assignees {
 		assigneeIDs = append(assigneeIDs, assignee.UserID)
@@ -1016,6 +1023,12 @@ func (h *Handler) EditChore(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	// fork alexdev: metadata fields that are absent or null are kept.
+	metadata, status, body := h.applyMetadataPatch(c, oldChore.CircleID, oldChore.ID, oldChore.ChoreMetadata, choreReq.ChoreMetadataPatch)
+	if status != 0 {
+		c.JSON(status, body)
+		return
+	}
 	// Labels are only touched when the request carries them: an update without
 	// labelsV2 keeps the chore's current labels.
 	if choreReq.LabelsV2 != nil {
@@ -1146,6 +1159,7 @@ func (h *Handler) EditChore(c *gin.Context) {
 		IsPrivate:              *choreReq.IsPrivate,
 		ProjectID:              choreReq.ProjectID,
 		Status:                 oldChore.Status,
+		ChoreMetadata:          metadata,
 	}
 
 	assigneeIDs := make([]int, 0, len(choreReq.Assignees))
@@ -5053,6 +5067,9 @@ func Routes(router *gin.Engine, h *Handler, multiAuthMiddleware *auth.MultiAuthM
 		choresRoutes.GET("/", h.GetChores)
 		choresRoutes.GET("/archived", h.GetArchivedChores)
 		choresRoutes.GET("/history", h.GetChoresHistory)
+		choresRoutes.GET("/by-source", h.GetChoreBySource)                // fork alexdev
+		choresRoutes.GET("/metadata-backfill", h.PreviewMetadataBackfill) // fork alexdev: dry-run
+		choresRoutes.POST("/metadata-backfill", h.ApplyMetadataBackfill)  // fork alexdev
 		choresRoutes.PUT("/", h.EditChore)
 		choresRoutes.PUT("/:id/priority", h.UpdatePriority)
 		choresRoutes.POST("/", h.CreateChore)

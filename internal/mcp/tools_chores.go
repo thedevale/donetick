@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -59,6 +60,61 @@ var choreTools = []tool{
 		InputSchema: inputs(schema{"id": property("integer", choreIDHelp)}, "id"),
 		Annotations: readOnly,
 		run:         byID(http.MethodGet, "/api/v1/chores/%d"),
+	},
+	{
+		// fork alexdev
+		Name:        "find_chore_by_source",
+		Title:       "Find chore by source",
+		Description: "Get the chore that comes from an item of another system, by the source system and external id it was created with. Use it to update a chore created by an integration instead of searching descriptions; an error means there is none yet.",
+		InputSchema: inputs(schema{
+			"system":     property("string", "Lower-case source system, for example review-server."),
+			"externalId": property("string", "Id of the item in that system, as stored in source.externalId."),
+		}, "system", "externalId"),
+		Annotations: readOnly,
+		run: request(func(arguments json.RawMessage) (apiCall, error) {
+			var args struct {
+				System     string `json:"system"`
+				ExternalID string `json:"externalId"`
+			}
+			if _, err := decodeArguments(arguments, &args); err != nil {
+				return apiCall{}, err
+			}
+			if strings.TrimSpace(args.System) == "" || strings.TrimSpace(args.ExternalID) == "" {
+				return apiCall{}, errors.New("system and externalId are required")
+			}
+			query := url.Values{"system": {args.System}, "externalId": {args.ExternalID}}
+			return apiCall{method: http.MethodGet, path: "/api/v1/chores/by-source", query: query}, nil
+		}),
+	},
+	{
+		// fork alexdev
+		Name:        "preview_metadata_backfill",
+		Title:       "Preview metadata backfill",
+		Description: "Dry-run: show which source ids (review-server, my-invoices, anytype) and due-date origins the backfill would read from chore descriptions and store as structured metadata. Changes nothing. Circle admins only.",
+		InputSchema: inputs(schema{}),
+		Annotations: readOnly,
+		run: request(func(arguments json.RawMessage) (apiCall, error) {
+			var args struct{}
+			if _, err := decodeArguments(arguments, &args); err != nil {
+				return apiCall{}, err
+			}
+			return apiCall{method: http.MethodGet, path: "/api/v1/chores/metadata-backfill"}, nil
+		}),
+	},
+	{
+		// fork alexdev
+		Name:        "apply_metadata_backfill",
+		Title:       "Apply metadata backfill",
+		Description: "Write what preview_metadata_backfill shows. Only empty metadata fields are filled; descriptions and values already set are not touched. Show the preview to the user and get their agreement first. Circle admins only.",
+		InputSchema: inputs(schema{}),
+		Annotations: additive,
+		run: request(func(arguments json.RawMessage) (apiCall, error) {
+			var args struct{}
+			if _, err := decodeArguments(arguments, &args); err != nil {
+				return apiCall{}, err
+			}
+			return apiCall{method: http.MethodPost, path: "/api/v1/chores/metadata-backfill"}, nil
+		}),
 	},
 	{
 		Name:        "create_chore",
@@ -268,6 +324,36 @@ var choreProperties = schema{
 			"required": []string{"type", "label"},
 		},
 	},
+	// fork alexdev: structured metadata. Informational only: none of it changes
+	// how the chore is completed, scheduled or notified.
+	"source": schema{
+		"type":                 []string{"object", "null"},
+		"additionalProperties": false,
+		"description": "Where the chore comes from. system + externalId are unique in the circle: find a chore by them with " +
+			"find_chore_by_source instead of searching the description. On an update, fields left out keep their value, " +
+			"\"\" clears one, and system \"\" removes the whole source.",
+		"properties": schema{
+			"system":         property("string", "Lower-case name of the source system, for example review-server, my-invoices, anytype, n8n."),
+			"externalId":     property("string", "Stable id of the item in the source system, without the system prefix, for example todo:6546cf28."),
+			"url":            property("string", "Address of the original item: http, https, mailto, tel or anytype."),
+			"completionMode": oneOf("manual: completed in Donetick only; source_verified: the source closes it when the work is really done; bidirectional: completing it in Donetick also completes it in the source.", "manual", "source_verified", "bidirectional", ""),
+			"sync": schema{
+				"type":                 "object",
+				"additionalProperties": false,
+				"description":          "Last write from the source system.",
+				"properties": schema{
+					"status": oneOf("Result of the last sync. at defaults to now when only the status is given.", "ok", "pending", "error", "stale", ""),
+					"at":     property("string", "When the source last wrote the chore. "+timestampHelp),
+					"error":  property("string", "Short error, up to 500 characters, without secrets."),
+				},
+			},
+		},
+	},
+	"dueOrigin":   oneOf("Where dueDate comes from: explicit (stated in the source), derived (worked out, see dueReason) or manual (set by hand). \"\" clears it.", "explicit", "derived", "manual", ""),
+	"dueReason":   property("string", "Why a derived due date is what it is, up to 500 characters. \"\" clears it."),
+	"eventAt":     property("string", "When the event the chore is about happens (a live, a meeting), apart from dueDate. "+timestampHelp+" \"\" clears it."),
+	"eventAllDay": property("boolean", "The event lasts the whole day of eventAt."),
+	"plannedDate": property("string", "Day the work is planned for, YYYY-MM-DD, apart from dueDate (the deadline). \"\" clears it."),
 }
 
 // choreArguments are the arguments of create_chore and update_chore. They are
@@ -293,7 +379,25 @@ type choreArguments struct {
 	ProjectID            *int                  `json:"projectId"`
 	IsPrivate            *bool                 `json:"isPrivate"`
 	RequireApproval      *bool                 `json:"requireApproval"`
-	Actions              *[]choreAction        `json:"actions"` // fork alexdev
+	Actions              *[]choreAction        `json:"actions"`     // fork alexdev
+	Source               *choreSource          `json:"source"`      // fork alexdev: the API validates the metadata
+	DueOrigin            *string               `json:"dueOrigin"`   // fork alexdev
+	DueReason            *string               `json:"dueReason"`   // fork alexdev
+	EventAt              *string               `json:"eventAt"`     // fork alexdev
+	EventAllDay          *bool                 `json:"eventAllDay"` // fork alexdev
+	PlannedDate          *string               `json:"plannedDate"` // fork alexdev
+}
+
+type choreSource struct {
+	System         *string `json:"system,omitempty"`
+	ExternalID     *string `json:"externalId,omitempty"`
+	URL            *string `json:"url,omitempty"`
+	CompletionMode *string `json:"completionMode,omitempty"`
+	Sync           *struct {
+		Status *string `json:"status,omitempty"`
+		At     *string `json:"at,omitempty"`
+		Error  *string `json:"error,omitempty"`
+	} `json:"sync,omitempty"`
 }
 
 // choreAction mirrors the API's chore action; the API validates it.
@@ -357,7 +461,8 @@ func isDay(value string) bool {
 func (a *choreArguments) apply(chore, given object) {
 	overlay(chore, given,
 		"name", "description", "frequencyType", "frequency", "isRolling", "notification",
-		"assignedTo", "assignStrategy", "priority", "points", "projectId", "isPrivate", "requireApproval", "actions")
+		"assignedTo", "assignStrategy", "priority", "points", "projectId", "isPrivate", "requireApproval", "actions",
+		"source", "dueOrigin", "dueReason", "eventAt", "eventAllDay", "plannedDate")
 
 	// Notification settings are changed one by one too, so adding another
 	// reminder does not silently reset the existing destination or templates.
@@ -497,6 +602,11 @@ func updateChore(s *session, arguments json.RawMessage) (apiResponse, error) {
 	delete(chore, "labelsV2")
 	delete(chore, "subTasks")
 	delete(chore, "completionActions")
+	// fork alexdev: and so is the metadata, which keeps a sync time stamped by
+	// the server only when it is not sent back.
+	for _, field := range []string{"source", "dueOrigin", "dueReason", "eventAt", "eventAllDay", "plannedDate"} {
+		delete(chore, field)
+	}
 	// The link to a thing is read under one name and written under another;
 	// without it the API would unlink the thing.
 	var link struct {

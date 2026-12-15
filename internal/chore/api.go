@@ -94,6 +94,11 @@ func (h *API) CreateChore(c *gin.Context) {
 		}
 		actions = normalized
 	}
+	metadata, status, body := applyChoreMetadataPatch(c, h.choreRepo, user.CircleID, 0, chModel.ChoreMetadata{}, choreRequest.ChoreMetadataPatch)
+	if status != 0 {
+		c.JSON(status, body)
+		return
+	}
 
 	// Parse due date if provided
 	var nextDueDate *time.Time
@@ -170,6 +175,7 @@ func (h *API) CreateChore(c *gin.Context) {
 		CreatedAt:      time.Now().UTC(),
 		ProjectID:      choreRequest.ProjectID,
 		Actions:        actions,
+		ChoreMetadata:  metadata,
 	}
 
 	// Same path as the app: takes the project's lock, inherits its privacy and keeps
@@ -297,6 +303,18 @@ func (h *API) UpdateChore(c *gin.Context) {
 			return
 		}
 		updates["actions"] = string(encoded)
+	}
+
+	// fork alexdev: only the metadata fields the request carries change.
+	if !choreRequest.ChoreMetadataPatch.IsEmpty() {
+		metadata, status, body := applyChoreMetadataPatch(c, h.choreRepo, existingChore.CircleID, existingChore.ID, existingChore.ChoreMetadata, choreRequest.ChoreMetadataPatch)
+		if status != 0 {
+			c.JSON(status, body)
+			return
+		}
+		for column, value := range metadata.Columns() {
+			updates[column] = value
+		}
 	}
 
 	err = h.choreRepo.UpdateChoreFields(c, choreID, updates)

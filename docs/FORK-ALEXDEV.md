@@ -110,6 +110,46 @@ da `completionActions`, che agisce sulle Things al completamento.
   copiano link o prompt. Un prompt troppo lungo per l'indirizzo viene copiato invece che aperto.
 - Editor: sezione "Azioni rapide" con tipo, etichetta, indirizzo o prompt, principale, ordine.
 
+## Cosa cambia: metadati strutturati delle chore
+
+Campi opzionali, solo informativi: non cambiano completamento, ricorrenze, scadenza
+(`nextDueDate` resta la scadenza ufficiale) né notifiche.
+
+```json
+"source": {
+  "system": "review-server", "externalId": "todo:6546cf28", "url": "https://…",
+  "completionMode": "source_verified",
+  "sync": { "status": "ok", "at": "2026-12-15T09:00:00Z", "error": "" }
+},
+"dueOrigin": "derived", "dueReason": "il giorno prima dell'uscita",
+"eventAt": "2026-12-16T19:30:00Z", "eventAllDay": false,
+"plannedDate": "2026-12-15"
+```
+
+- Colonne vere (`source_system`, `source_external_id`, `source_url`, `completion_mode`,
+  `source_sync_status`, `source_synced_at`, `source_sync_error`, `due_origin`, `due_reason`,
+  `event_at`, `event_all_day`, `planned_date`), create da AutoMigrate. Indice unico
+  `(circle_id, source_system, source_external_id)`: un secondo chore con la stessa fonte → 409
+  con `choreId` del primo.
+- Valori: `completionMode` `manual` | `source_verified` | `bidirectional`; `sync.status`
+  `ok` | `pending` | `error` | `stale` (senza `at` vale adesso); `dueOrigin` `explicit` |
+  `derived` | `manual`; `plannedDate` `YYYY-MM-DD`; `eventAt` RFC 3339. Fuori regola → 400.
+- In aggiornamento: campo assente o `null` → resta; `""` → svuotato; `source.system: ""`
+  toglie tutta la fonte. Dentro `source` cambiano solo i campi mandati.
+- Dove: REST (`POST`/`PUT /api/v1/chores/`, letture, `/details`, `/sync/changes`), API lite
+  `/eapi/v1/chore`, MCP (`create_chore`, `update_chore`, `get_chore`).
+- Ricerca: `GET /api/v1/chores/by-source?system=…&externalId=…` (scope `chores:read`), tool
+  MCP `find_chore_by_source`.
+- Dalle descrizioni: `GET /api/v1/chores/metadata-backfill` è il dry-run (non scrive),
+  `POST` applica; solo admin del cerchio; tool MCP `preview_metadata_backfill` e
+  `apply_metadata_backfill`. Riconosce `ID Review Server: review-server:…`,
+  `ID AnyType: anytype:task:…`, `my-invoices:project:N`, `Scadenza derivata/esplicita/ufficiale: …`.
+  Riempie solo i campi vuoti, non tocca le descrizioni; una fonte condivisa da più chore va
+  solo a quella attiva (se è una sola), altrimenti a nessuna.
+- Frontend: riquadro "Fonte" nel dettaglio (sistema, "Apri l'originale", come si chiude,
+  stato della sincronizzazione, origine e motivo della scadenza, evento, giorno pianificato);
+  nell'editor "Pianificazione" con giorno pianificato ed evento. L'editor non manda mai `source`.
+
 ## Immagine Docker
 
 La GitHub Action `.github/workflows/alexdev-image.yml`:
