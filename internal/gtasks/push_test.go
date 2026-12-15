@@ -783,3 +783,109 @@ type completerFunc func(context.Context, pushUser, int, time.Time) (int, string,
 func (f completerFunc) complete(ctx context.Context, user pushUser, choreID int, at time.Time) (int, string, error) {
 	return f(ctx, user, choreID, at)
 }
+
+func TestGroupSummary(t *testing.T) {
+	inGroup := func(id int) func(*chModel.Chore) {
+		return func(c *chModel.Chore) { c.GroupID = intPtr(id) }
+	}
+	setup := func(t *testing.T) (*pushFixture, []*chModel.Chore) {
+		f := newPushFixture(t)
+		require.NoError(t, f.db.Create(&chModel.ChoreGroup{ID: 7, CircleID: 1, Name: "Pubblicazioni Altrove"}).Error)
+		planned := func(day string, mutate func(*chModel.Chore)) func(*chModel.Chore) {
+			return func(c *chModel.Chore) { c.PlannedDate = strPtr(day); mutate(c) }
+		}
+		chores := []*chModel.Chore{
+			f.add(1, "Post 13", "2026-12-29", planned("2026-12-18", inGroup(7))),
+			f.add(2, "Post 10", "2027-01-05", planned("2026-12-18", inGroup(7))),
+			f.add(3, "Post 14", "2027-01-12", planned("2026-12-18", inGroup(7))),
+			f.add(4, "Post 09", "2027-02-09", planned("2027-02-02", inGroup(7))),
+			f.add(5, "Post 32", "2027-02-16", planned("2027-02-02", inGroup(7))),
+			f.add(6, "Post 50", "2027-03-30", planned("2027-03-02", inGroup(7))), // alone on its day
+			f.add(7, "Wallet", "2026-12-18", func(c *chModel.Chore) {
+				c.AllDay = false
+				due := time.Date(2026, 12, 18, 13, 30, 0, 0, f.rome).UTC()
+				c.NextDueDate = &due
+			}),
+		}
+		return f, chores
+	}
+
+	t.Run("two or more chores of a group on one day become one task; a lone one stays itself", func(t *testing.T) {
+		f, _ := setup(t)
+		result := f.round(t)
+		require.Equal(t, 4, result.Created)
+		tasks := f.api.byTitle()
+		require.Len(t, tasks, 4)
+		dec := tasks["Pubblicazioni Altrove (3)"]
+		require.Equal(t, "2026-12-18T00:00:00.000Z", *dec.Due)
+		require.Contains(t, dec.Notes, "• Post 13 · scade 29/12")
+		require.Contains(t, dec.Notes, "https://dt.example/chores/3")
+		require.Less(t, strings.Index(dec.Notes, "Post 13"), strings.Index(dec.Notes, "Post 14"), "by due date")
+		require.Equal(t, "2027-02-02T00:00:00.000Z", *tasks["Pubblicazioni Altrove (2)"].Due)
+		require.Contains(t, tasks, "Post 50")
+		require.Contains(t, tasks, "Wallet", "not in a group: untouched")
+		require.False(t, f.round(t).wrote(), "stable: nothing rewritten")
+	})
+
+	t.Run("one done: the summary is rewritten; down to one, the summary goes and the chore is a task again", func(t *testing.T) {
+		f, chores := setup(t)
+		f.round(t)
+		f.complete(t, chores[3])
+		chores[3].IsActive = false
+		result := f.round(t)
+		require.Equal(t, 1, result.Removed, "the February summary")
+		require.Equal(t, 1, result.Created, "Post 32 on its own")
+		tasks := f.api.byTitle()
+		require.NotContains(t, tasks, "Pubblicazioni Altrove (2)")
+		require.Equal(t, "2027-02-02T00:00:00.000Z", *tasks["Post 32"].Due)
+
+		f.complete(t, chores[0])
+		chores[0].IsActive = false
+		result = f.round(t)
+		require.Equal(t, 1, result.Updated)
+		require.Contains(t, f.api.byTitle(), "Pubblicazioni Altrove (2)")
+		require.NotContains(t, f.api.byTitle()["Pubblicazioni Altrove (2)"].Notes, "Post 13")
+	})
+
+	t.Run("a chore joins its group's day: its own task goes, the summary takes it", func(t *testing.T) {
+		f, chores := setup(t)
+		f.round(t)
+		chores[5].PlannedDate = strPtr("2026-12-18")
+		result := f.round(t)
+		require.Equal(t, 1, result.Removed)
+		require.Equal(t, 1, result.Updated)
+		tasks := f.api.byTitle()
+		require.NotContains(t, tasks, "Post 50")
+		require.Contains(t, tasks["Pubblicazioni Altrove (4)"].Notes, "Post 50")
+	})
+
+	t.Run("ticking the summary on Google completes nothing and is undone", func(t *testing.T) {
+		f, _ := setup(t)
+		f.round(t)
+		f.api.tick("Pubblicazioni Altrove (3)")
+		done := &fakeCompleter{f: f, t: t}
+		result, problems := f.pull(t, done)
+		require.Empty(t, done.calls)
+		require.Equal(t, 1, result.Reopened)
+		require.Len(t, problems, 1)
+		require.Equal(t, "needsAction", f.api.byTitle()["Pubblicazioni Altrove (3)"].Status)
+		require.False(t, f.round(t).wrote())
+		result, _ = f.pull(t, done)
+		require.Zero(t, result.Reopened)
+	})
+
+	t.Run("the preview shows the summary with its members", func(t *testing.T) {
+		f, chores := setup(t)
+		preview := buildPreview(previewInput{Chores: chores, GroupNames: map[int]string{7: "Pubblicazioni Altrove"},
+			UserID: 1, UserTimezone: "Europe/Rome", Settings: DefaultSettings(1), Now: f.now, BaseURL: "https://dt.example"})
+		require.Len(t, preview.Tasks, 4)
+		var summary PreviewTask
+		for _, task := range preview.Tasks {
+			if task.Title == "Pubblicazioni Altrove (3)" {
+				summary = task
+			}
+		}
+		require.Equal(t, []int{1, 2, 3}, summary.Members)
+		require.Equal(t, -7, summary.ChoreID)
+	})
+}

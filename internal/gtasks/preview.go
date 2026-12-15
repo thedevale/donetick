@@ -28,7 +28,17 @@ type PreviewTask struct {
 	Due       *string `json:"due"` // YYYY-MM-DD, nil for no date
 	Project   string  `json:"project,omitempty"`
 	Recurring bool    `json:"recurring"`
+	// Members is set on a summary task: two or more chores of the same group
+	// on the same day, sent as one Google task. ChoreID is then -groupID.
+	Members []int `json:"members,omitempty"`
 }
+
+// Summary reports whether the task stands for several chores of a group.
+func (t PreviewTask) Summary() bool { return len(t.Members) > 0 }
+
+// summaryChoreID is the ChoreID a summary task of the group is linked with:
+// negative, so it never meets a real chore.
+func summaryChoreID(groupID int) int { return -groupID }
 
 // PreviewExcluded is a chore the push would leave out, and why.
 type PreviewExcluded struct {
@@ -60,6 +70,7 @@ type Preview struct {
 type previewInput struct {
 	Chores       []*chModel.Chore
 	ProjectNames map[int]string
+	GroupNames   map[int]string // chore groups by id: chores of one group on one day become one task
 	UserID       int
 	UserTimezone string
 	Settings     Settings
@@ -83,6 +94,7 @@ func sourceLabel(system string) string {
 // buildPreview projects the chores a user can see onto Google tasks.
 func buildPreview(in previewInput) Preview {
 	out := Preview{DryRun: true, Scanned: len(in.Chores), Tasks: []PreviewTask{}, Excluded: []PreviewExcluded{}}
+	byID := map[int]*chModel.Chore{}
 	projects := map[int]bool{}
 	for _, id := range in.Settings.ProjectIDs {
 		projects[id] = true
@@ -122,8 +134,10 @@ func buildPreview(in previewInput) Preview {
 		if chore.ProjectID != nil {
 			task.Project = in.ProjectNames[*chore.ProjectID]
 		}
+		byID[chore.ID] = chore
 		out.Tasks = append(out.Tasks, task)
 	}
+	out.Tasks = summarize(out.Tasks, byID, in)
 	sort.SliceStable(out.Tasks, func(i, j int) bool {
 		a, b := out.Tasks[i].Due, out.Tasks[j].Due
 		switch {
@@ -139,6 +153,90 @@ func buildPreview(in previewInput) Preview {
 		return out.Tasks[i].ChoreID < out.Tasks[j].ChoreID
 	})
 	return out
+}
+
+// summarize puts the dated chores of one group that fall on the same day into
+// one task, when there are two or more: the calendar shows one line instead of
+// many. Each chore keeps its own dates and completion in Donetick; the summary
+// lists them with their links.
+func summarize(tasks []PreviewTask, chores map[int]*chModel.Chore, in previewInput) []PreviewTask {
+	type bucket struct {
+		group int
+		day   string
+	}
+	members := map[bucket][]PreviewTask{}
+	for _, task := range tasks {
+		chore := chores[task.ChoreID]
+		if task.Due == nil || chore == nil || chore.GroupID == nil || in.GroupNames[*chore.GroupID] == "" {
+			continue
+		}
+		b := bucket{*chore.GroupID, *task.Due}
+		members[b] = append(members[b], task)
+	}
+	out := make([]PreviewTask, 0, len(tasks))
+	done := map[bucket]bool{}
+	for _, task := range tasks {
+		chore := chores[task.ChoreID]
+		if task.Due == nil || chore == nil || chore.GroupID == nil {
+			out = append(out, task)
+			continue
+		}
+		b := bucket{*chore.GroupID, *task.Due}
+		group := members[b]
+		if len(group) < 2 {
+			out = append(out, task)
+			continue
+		}
+		if done[b] {
+			continue
+		}
+		done[b] = true
+		out = append(out, summaryTask(b.group, b.day, group, chores, in))
+	}
+	return out
+}
+
+func summaryTask(groupID int, day string, members []PreviewTask, chores map[int]*chModel.Chore, in previewInput) PreviewTask {
+	sort.SliceStable(members, func(i, j int) bool {
+		a, b := chores[members[i].ChoreID], chores[members[j].ChoreID]
+		if a.NextDueDate != nil && b.NextDueDate != nil && !a.NextDueDate.Equal(*b.NextDueDate) {
+			return a.NextDueDate.Before(*b.NextDueDate)
+		}
+		return a.ID < b.ID
+	})
+	ids := make([]int, 0, len(members))
+	lines := make([]string, 0, len(members)+1)
+	recurring := false
+	project := ""
+	for _, member := range members {
+		chore := chores[member.ChoreID]
+		ids = append(ids, chore.ID)
+		recurring = recurring || member.Recurring
+		if project == "" {
+			project = member.Project
+		}
+		line := "• " + member.Title
+		if chore.NextDueDate != nil {
+			due := chore.NextDueDate.In(chore.AllDayLocation(in.UserTimezone))
+			if chore.AllDay {
+				line += " · scade " + due.Format("02/01")
+			} else {
+				line += " · scade " + due.Format("02/01 15:04")
+			}
+		}
+		lines = append(lines, line, fmt.Sprintf("  %s/chores/%d", in.BaseURL, chore.ID))
+	}
+	lines = append(lines, "", "Riepilogo: le attività si spuntano una per una in Donetick; la spunta qui viene tolta.")
+	dueDay := day
+	return PreviewTask{
+		ChoreID:   summaryChoreID(groupID),
+		Title:     truncate(fmt.Sprintf("%s (%d)", in.GroupNames[groupID], len(members)), 1024),
+		Notes:     truncate(strings.Join(lines, "\n"), 8000),
+		Due:       &dueDay,
+		Project:   project,
+		Recurring: recurring,
+		Members:   ids,
+	}
 }
 
 func assignedTo(chore *chModel.Chore, userID int) bool {

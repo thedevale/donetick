@@ -411,8 +411,13 @@ func (h *Handler) Preview(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read the projects"})
 		return
 	}
+	groupNames, err := groupNames(ctx, h.db, user.CircleID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read the chore groups"})
+		return
+	}
 	preview := buildPreview(previewInput{
-		Chores: chores, ProjectNames: projectNames, UserID: user.ID, UserTimezone: user.Timezone,
+		Chores: chores, ProjectNames: projectNames, GroupNames: groupNames, UserID: user.ID, UserTimezone: user.Timezone,
 		Settings: settings, Now: h.now(), BaseURL: h.publicHost,
 	})
 	preview.List = PreviewList{Title: ListName, Action: "unknown"}

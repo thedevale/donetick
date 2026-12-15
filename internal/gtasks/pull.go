@@ -110,6 +110,20 @@ func (p *pusher) pull(ctx context.Context, user pushUser, api tasksAPI, done com
 		if link == nil || task.Status != "completed" || task.Updated == link.PushedUpdated {
 			continue
 		}
+		if link.ChoreID < 0 {
+			// A summary: ticking it does not complete the group's chores.
+			updated, err := api.patchTask(ctx, list.GoogleListID, link.GoogleTaskID, map[string]string{"status": "needsAction"})
+			if err != nil && !isNotFound(err) {
+				return result, problems, err
+			}
+			link.PushedUpdated = updated.Updated
+			if err := p.db.WithContext(ctx).Save(link).Error; err != nil {
+				return result, problems, err
+			}
+			result.Reopened++
+			problems = append(problems, "a group summary is not completed from Google: tick its chores one by one in Donetick")
+			continue
+		}
 		if chores == nil {
 			chores = map[int]*chModel.Chore{}
 			all, err := p.chores.GetChores(ctx, user.CircleID, user.ID, false, nil, false)

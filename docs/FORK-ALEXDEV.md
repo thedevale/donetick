@@ -170,6 +170,12 @@ Come funziona l'invio:
   `gtasks_links`. Modifica → stesso task aggiornato; scadenza spostata senza completare → stesso
   task spostato; completata → il task viene spuntato (resta su Google) e la ricorrenza successiva
   è un task nuovo; annullare il completamento lo riapre;
+- **riepilogo per gruppo**: due o più attività dello stesso gruppo che cadono nello stesso giorno
+  (pianificazione, altrimenti scadenza) diventano un solo task "Nome del gruppo (N)". Le note
+  elencano le attività con scadenza e link. Un'attività da sola resta un task suo. Quando un
+  giorno scende a una sola attività, il riepilogo sparisce e torna il task singolo. Spuntare il
+  riepilogo su Google non completa niente: la spunta viene tolta e la pagina lo segnala;
+- Google Tasks non accetta orari dalle app esterne: l'ora resta nelle note ("Entro le 13:30");
 - archiviata, cancellata o esclusa dai filtri senza essere completata → il task viene tolto. Se
   in un giro andrebbero tolti più di 25 task non ne toglie nessuno e lo segnala (filtro sbagliato);
 - un task cancellato a mano su Google non viene ricreato per quella occorrenza; una lista

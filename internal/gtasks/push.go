@@ -59,6 +59,18 @@ type pusher struct {
 	now     func() time.Time
 }
 
+// summaryOccurrence is the occurrence key of the summary task of a day.
+func summaryOccurrence(day string) string { return "group:" + day }
+
+// taskOccurrence is the link key of a task: the chore occurrence, or the day
+// for a summary.
+func taskOccurrence(task PreviewTask, chore *chModel.Chore, userTimezone string) string {
+	if task.Summary() {
+		return summaryOccurrence(*task.Due)
+	}
+	return occurrenceKey(chore, userTimezone)
+}
+
 func occurrenceKey(chore *chModel.Chore, userTimezone string) string {
 	if chore.NextDueDate == nil {
 		return fmt.Sprintf("%d:nodate", chore.ID)
@@ -168,7 +180,11 @@ func (p *pusher) reconcileOnce(ctx context.Context, user pushUser, settings Sett
 	if err != nil {
 		return result, err
 	}
-	preview := buildPreview(previewInput{Chores: chores, ProjectNames: projectNames, UserID: user.ID,
+	groupNames, err := groupNames(ctx, p.db, user.CircleID)
+	if err != nil {
+		return result, err
+	}
+	preview := buildPreview(previewInput{Chores: chores, ProjectNames: projectNames, GroupNames: groupNames, UserID: user.ID,
 		UserTimezone: user.Timezone, Settings: settings, Now: p.now(), BaseURL: p.baseURL})
 	byID := map[int]*chModel.Chore{}
 	for _, chore := range chores {
@@ -194,7 +210,12 @@ func (p *pusher) reconcileOnce(ctx context.Context, user pushUser, settings Sett
 	}
 
 	ids := make([]int, 0, len(preview.Tasks))
+	sent := map[key]bool{}
 	for _, task := range preview.Tasks {
+		if task.Summary() {
+			sent[key{task.ChoreID, summaryOccurrence(*task.Due)}] = true
+			continue
+		}
 		ids = append(ids, task.ChoreID)
 	}
 	for choreID := range openByChore {
@@ -268,7 +289,7 @@ func (p *pusher) reconcileOnce(ctx context.Context, user pushUser, settings Sett
 	handled := map[int]bool{}
 	for _, task := range preview.Tasks {
 		chore := byID[task.ChoreID]
-		k := key{task.ChoreID, occurrenceKey(chore, user.Timezone)}
+		k := key{task.ChoreID, taskOccurrence(task, chore, user.Timezone)}
 		handled[task.ChoreID] = true
 		body := taskBody(task, "needsAction")
 		hash := bodyHash(body)
@@ -276,7 +297,11 @@ func (p *pusher) reconcileOnce(ctx context.Context, user pushUser, settings Sett
 		// Earlier occurrences still open: done ones are completed on
 		// Google, a rescheduled one moves to the new occurrence.
 		var moved *Link
-		for _, other := range openByChore[task.ChoreID] {
+		others := openByChore[task.ChoreID]
+		if task.Summary() {
+			others = nil // a group can have a summary on several days: stale ones go below
+		}
+		for _, other := range others {
 			if other.OccurrenceKey == k.occ {
 				continue
 			}
@@ -353,6 +378,16 @@ func (p *pusher) reconcileOnce(ctx context.Context, user pushUser, settings Sett
 	// completed, the rest (archived, deleted, filtered out) are removed.
 	var removals []*Link
 	for choreID, open := range openByChore {
+		if choreID < 0 {
+			// Summaries no longer sent (a day left with one chore or none):
+			// removed, the chores themselves are tracked on their own.
+			for _, link := range open {
+				if !sent[key{link.ChoreID, link.OccurrenceKey}] {
+					removals = append(removals, link)
+				}
+			}
+			continue
+		}
 		if handled[choreID] {
 			continue
 		}
@@ -404,6 +439,21 @@ func (p *pusher) remove(ctx context.Context, api tasksAPI, list func() (string, 
 	}
 	result.Removed++
 	return nil
+}
+
+func groupNames(ctx context.Context, db *gorm.DB, circleID int) (map[int]string, error) {
+	var rows []struct {
+		ID   int
+		Name string
+	}
+	if err := db.WithContext(ctx).Table("chore_groups").Select("id, name").Where("circle_id = ?", circleID).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	names := make(map[int]string, len(rows))
+	for _, row := range rows {
+		names[row.ID] = row.Name
+	}
+	return names, nil
 }
 
 func projectNames(ctx context.Context, db *gorm.DB, circleID int) (map[int]string, error) {
