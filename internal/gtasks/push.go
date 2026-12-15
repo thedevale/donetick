@@ -25,6 +25,7 @@ type choreLister interface {
 // pushUser is who a round runs for.
 type pushUser struct {
 	ID       int
+	Username string
 	CircleID int
 	Timezone string
 }

@@ -225,6 +225,9 @@ func taskNotes(chore *chModel.Chore, in previewInput) string {
 	}
 	if source := chore.Source(); source != nil {
 		lines = append(lines, "Fonte: "+sourceLabel(source.System))
+		if source.CompletionMode == "source_verified" {
+			lines = append(lines, "✋ Si chiude da "+sourceLabel(source.System)+": la spunta qui viene tolta.")
+		}
 	}
 	var actions []string
 	for _, action := range chore.Actions {

@@ -56,9 +56,10 @@ const (
 
 // List is the Google list Donetick created for a user.
 type List struct {
-	UserID       int       `gorm:"column:user_id;primaryKey;autoIncrement:false"`
-	GoogleListID string    `gorm:"column:google_list_id;size:255"`
-	CreatedAt    time.Time `gorm:"column:created_at"`
+	UserID       int        `gorm:"column:user_id;primaryKey;autoIncrement:false"`
+	GoogleListID string     `gorm:"column:google_list_id;size:255"`
+	CreatedAt    time.Time  `gorm:"column:created_at"`
+	PulledAt     *time.Time `gorm:"column:pulled_at"` // last read of the changes on Google
 }
 
 func (List) TableName() string { return "gtasks_lists" }

@@ -13,6 +13,7 @@ import (
 	chRepo "donetick.com/core/internal/chore/repo"
 	"donetick.com/core/internal/utils"
 	"donetick.com/core/logging"
+	jwt "github.com/appleboy/gin-jwt/v2"
 	"github.com/gin-gonic/gin"
 	limiter "github.com/ulule/limiter/v3"
 	"gorm.io/gorm"
@@ -37,11 +38,16 @@ type Handler struct {
 // NewHandler also creates the integration's tables: the database package
 // cannot import this one (chore/repo tests import database, and this package
 // imports chore/repo).
-func NewHandler(cfg *config.Config, db *gorm.DB, chores *chRepo.ChoreRepository) (*Handler, error) {
+//
+// The engine and the JWT middleware let a tick on Google complete the chore
+// through the app's own completion route (see apiCompleter).
+func NewHandler(cfg *config.Config, db *gorm.DB, chores *chRepo.ChoreRepository, engine *gin.Engine, jwtAuth *jwt.GinJWTMiddleware) (*Handler, error) {
 	if err := db.AutoMigrate(Models()...); err != nil {
 		return nil, err
 	}
-	return newHandler(cfg.GoogleTasks, cfg.Server.PublicHost, db, chores, defaultEndpoints, nil), nil
+	h := newHandler(cfg.GoogleTasks, cfg.Server.PublicHost, db, chores, defaultEndpoints, nil)
+	h.worker.completer = &apiCompleter{engine: engine, jwt: jwtAuth}
+	return h, nil
 }
 
 func newHandler(cfg config.GoogleTasksConfig, publicHost string, db *gorm.DB, chores *chRepo.ChoreRepository, endpoints googleEndpoints, client *http.Client) *Handler {

@@ -98,12 +98,45 @@ func (m *memAPI) patchTask(_ context.Context, listID, taskID string, patch any) 
 		*task = p
 	case map[string]string:
 		task.Status = p["status"]
+		if task.Status != "completed" {
+			task.Completed = ""
+		}
 	default:
 		panic(fmt.Sprintf("unexpected patch %T", patch))
 	}
 	m.seq++
 	task.Updated = fmt.Sprintf("u%d", m.seq)
 	return *task, nil
+}
+
+func (m *memAPI) changedTasks(_ context.Context, listID string, _ time.Time) ([]googleTask, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("changedTasks"); err != nil {
+		return nil, err
+	}
+	if !m.lists[listID] {
+		return nil, &googleError{Status: http.StatusNotFound}
+	}
+	var out []googleTask
+	for _, task := range m.tasks[listID] {
+		out = append(out, *task)
+	}
+	return out, nil
+}
+
+// tick is the user ticking a task on Google.
+func (m *memAPI) tick(title string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, tasks := range m.tasks {
+		for _, task := range tasks {
+			if task.Title == title {
+				m.seq++
+				task.Status, task.Updated, task.Completed = "completed", fmt.Sprintf("u%d", m.seq), "2026-12-15T08:00:00.000Z"
+			}
+		}
+	}
 }
 
 func (m *memAPI) deleteTask(_ context.Context, listID, taskID string) error {
@@ -502,7 +535,7 @@ func TestWorker(t *testing.T) {
 
 		api.reset()
 		require.NoError(t, x.h.worker.runUser(ctx, 1, false))
-		require.Empty(t, api.calls, "nothing changed in Donetick: Google is not even read")
+		require.Equal(t, []string{"changedTasks"}, api.calls, "nothing changed in Donetick: only the read of the ticks")
 
 		status := x.do(t, http.MethodGet, "", 1, "").Body.String()
 		require.Contains(t, status, `"syncedCount":1`)
@@ -551,4 +584,202 @@ func TestWorker(t *testing.T) {
 		require.False(t, settings.Enabled)
 		require.Len(t, api.byTitle(), 1, "the tasks stay on Google")
 	})
+}
+
+// fakeCompleter does what the completion route does to the fake chores.
+type fakeCompleter struct {
+	f      *pushFixture
+	t      *testing.T
+	calls  []int
+	status int
+	refuse string
+}
+
+func (c *fakeCompleter) complete(_ context.Context, user pushUser, choreID int, at time.Time) (int, string, error) {
+	c.calls = append(c.calls, choreID)
+	require.Equal(c.t, 1, user.ID)
+	require.Equal(c.t, "2026-12-15T08:00:00Z", at.UTC().Format(time.RFC3339), "the time it was ticked on Google")
+	if c.refuse != "" {
+		return http.StatusBadRequest, c.refuse, nil
+	}
+	for _, chore := range c.f.chores.chores {
+		if chore.ID != choreID || chore.RequireApproval {
+			continue
+		}
+		c.f.complete(c.t, chore)
+		if chore.FrequencyType == chModel.FrequencyTypeOnce {
+			chore.IsActive = false
+		} else {
+			next := chore.NextDueDate.AddDate(0, 0, 7)
+			chore.NextDueDate = &next
+		}
+	}
+	return http.StatusOK, "", nil
+}
+
+func (f *pushFixture) pull(t *testing.T, done completer) (pullResult, []string) {
+	t.Helper()
+	f.api.reset()
+	result, problems, err := f.p.pull(context.Background(), f.user, f.api, done)
+	require.NoError(t, err)
+	return result, problems
+}
+
+func TestPull(t *testing.T) {
+	t.Run("nothing ticked: one read, nothing done", func(t *testing.T) {
+		f := newPushFixture(t)
+		f.add(1, "Uno", "2026-12-16", nil)
+		f.round(t)
+		done := &fakeCompleter{f: f, t: t}
+		result, problems := f.pull(t, done)
+		require.Zero(t, result)
+		require.Empty(t, problems)
+		require.Equal(t, []string{"changedTasks"}, f.api.calls)
+		require.Empty(t, done.calls)
+		var list List
+		require.NoError(t, f.db.Take(&list).Error)
+		require.NotNil(t, list.PulledAt)
+	})
+
+	t.Run("a one-time chore ticked on Google is completed in Donetick and stays ticked", func(t *testing.T) {
+		f := newPushFixture(t)
+		f.add(1, "Pagare F24", "2026-12-16", nil)
+		f.round(t)
+		f.api.tick("Pagare F24")
+		done := &fakeCompleter{f: f, t: t}
+		result, _ := f.pull(t, done)
+		require.Equal(t, 1, result.Completed)
+		require.Equal(t, []int{1}, done.calls)
+
+		push := f.round(t)
+		require.False(t, push.wrote(), "the task is already as it should be")
+		require.Equal(t, "completed", f.api.byTitle()["Pagare F24"].Status)
+
+		result, _ = f.pull(t, done)
+		require.Zero(t, result.Completed, "a tick is used once")
+		require.Len(t, done.calls, 1)
+	})
+
+	t.Run("a recurring chore ticked on Google: completed once, next occurrence is a new task", func(t *testing.T) {
+		f := newPushFixture(t)
+		f.add(1, "Backup", "2026-12-16", func(c *chModel.Chore) { c.FrequencyType = chModel.FrequencyTypeWeekly })
+		f.round(t)
+		f.api.tick("Backup")
+		done := &fakeCompleter{f: f, t: t}
+		f.pull(t, done)
+		push := f.round(t)
+		require.Equal(t, 1, push.Created)
+		require.Zero(t, push.Updated+push.Reopened)
+		require.Len(t, f.api.tasks["list-1"], 2)
+		open := 0
+		for _, task := range f.api.tasks["list-1"] {
+			if task.Status == "needsAction" {
+				open++
+				require.Equal(t, "2026-12-23T00:00:00.000Z", *task.Due)
+			}
+		}
+		require.Equal(t, 1, open)
+	})
+
+	t.Run("a chore that closes only from its source: the tick is undone on Google", func(t *testing.T) {
+		f := newPushFixture(t)
+		f.add(1, "Montare", "2026-12-16", func(c *chModel.Chore) {
+			c.SourceSystem, c.SourceExternalID = strPtr("review-server"), strPtr("todo:1")
+			c.CompletionMode = strPtr("source_verified")
+		})
+		f.round(t)
+		require.Contains(t, f.api.byTitle()["Montare"].Notes, "Si chiude da")
+		f.api.tick("Montare")
+		done := &fakeCompleter{f: f, t: t}
+		result, problems := f.pull(t, done)
+		require.Equal(t, 1, result.Reopened)
+		require.Empty(t, done.calls)
+		require.Len(t, problems, 1)
+		require.Equal(t, "needsAction", f.api.byTitle()["Montare"].Status)
+		result, _ = f.pull(t, done)
+		require.Zero(t, result.Reopened, "our own untick is not read as a change")
+	})
+
+	t.Run("a tick Donetick refuses is undone on Google, with the reason", func(t *testing.T) {
+		f := newPushFixture(t)
+		f.add(1, "Presto", "2026-12-16", nil)
+		f.round(t)
+		f.api.tick("Presto")
+		done := &fakeCompleter{f: f, t: t, refuse: "Chore is out of completion window"}
+		result, problems := f.pull(t, done)
+		require.Equal(t, 1, result.Refused)
+		require.Contains(t, problems[0], "completion window")
+		require.Equal(t, "needsAction", f.api.byTitle()["Presto"].Status)
+		result, _ = f.pull(t, done)
+		require.Zero(t, result.Refused)
+		require.Len(t, done.calls, 1)
+	})
+
+	t.Run("a chore that needs approval waits for it: the task stays ticked, nothing is redone", func(t *testing.T) {
+		f := newPushFixture(t)
+		f.add(1, "Da approvare", "2026-12-16", func(c *chModel.Chore) { c.RequireApproval = true })
+		f.round(t)
+		f.api.tick("Da approvare")
+		done := &fakeCompleter{f: f, t: t}
+		result, _ := f.pull(t, done)
+		require.Equal(t, 1, result.Completed)
+		require.False(t, f.round(t).wrote())
+		require.Equal(t, "completed", f.api.byTitle()["Da approvare"].Status)
+		f.pull(t, done)
+		require.Len(t, done.calls, 1)
+	})
+
+	t.Run("ticks on Donetick's own writes and on other lists are ignored", func(t *testing.T) {
+		f := newPushFixture(t)
+		c := f.add(1, "Fatta qui", "2026-12-16", nil)
+		f.round(t)
+		f.complete(t, c)
+		c.IsActive = false
+		f.round(t) // Donetick ticks it on Google itself
+		done := &fakeCompleter{f: f, t: t}
+		result, _ := f.pull(t, done)
+		require.Zero(t, result)
+		require.Empty(t, done.calls)
+	})
+}
+
+func TestWorkerReadsGoogleEvenWithoutChanges(t *testing.T) {
+	x := newHarness(t, fullConfig(t))
+	require.NoError(t, x.db.AutoMigrate(&chModel.ChoreHistory{}, &uModel.User{}))
+	require.NoError(t, x.db.Create(&uModel.User{ID: 1, Username: "ale", CircleID: 1, Timezone: "Europe/Rome"}).Error)
+	require.NoError(t, x.db.Create(&chModel.Chore{ID: 1, Name: "Montare", CircleID: 1, CreatedBy: 1, IsActive: true,
+		FrequencyType: chModel.FrequencyTypeOnce, AssignedTo: intPtr(1), NextDueDate: timePtr(time.Now().Add(48 * time.Hour))}).Error)
+	sealed, err := x.h.sealer.seal(1, "1//refresh-secret")
+	require.NoError(t, err)
+	require.NoError(t, x.db.Create(&Account{UserID: 1, Email: "ale@example.com", RefreshTokenEnc: sealed,
+		Status: StatusConnected, ConnectedAt: time.Now()}).Error)
+	api := newMemAPI()
+	x.h.worker.newAPI = func(string) tasksAPI { return api }
+	var completed []int
+	x.h.worker.completer = completerFunc(func(_ context.Context, user pushUser, choreID int, _ time.Time) (int, string, error) {
+		require.Equal(t, "ale", user.Username)
+		completed = append(completed, choreID)
+		require.NoError(t, x.db.Model(&chModel.Chore{}).Where("id = ?", choreID).Update("is_active", false).Error)
+		require.NoError(t, x.db.Create(&chModel.ChoreHistory{ChoreID: choreID, CompletedBy: 1, Status: chModel.ChoreHistoryStatusCompleted}).Error)
+		return http.StatusOK, "", nil
+	})
+	ctx := context.Background()
+	require.Equal(t, http.StatusOK, x.do(t, http.MethodPut, "/settings", 1, `{"enabled":true,"includeUndated":true}`).Code)
+	require.NoError(t, x.h.worker.runUser(ctx, 1, true))
+	require.Len(t, api.byTitle(), 1)
+
+	api.tick("Montare")
+	api.reset()
+	require.NoError(t, x.h.worker.runUser(ctx, 1, false))
+	require.Equal(t, []int{1}, completed, "read from Google although nothing changed in Donetick")
+	require.Equal(t, "completed", api.byTitle()["Montare"].Status)
+	var account Account
+	require.NoError(t, x.db.Take(&account, "user_id = 1").Error)
+	require.Zero(t, account.SyncedCount)
+}
+
+type completerFunc func(context.Context, pushUser, int, time.Time) (int, string, error)
+
+func (f completerFunc) complete(ctx context.Context, user pushUser, choreID int, at time.Time) (int, string, error) {
+	return f(ctx, user, choreID, at)
 }

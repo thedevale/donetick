@@ -43,12 +43,13 @@ func isNotFound(err error) bool {
 
 // googleTask is the part of a Google task Donetick writes.
 type googleTask struct {
-	ID      string  `json:"id,omitempty"`
-	Title   string  `json:"title"`
-	Notes   string  `json:"notes"`
-	Due     *string `json:"due"` // RFC 3339, only the date counts; null clears it
-	Status  string  `json:"status"`
-	Updated string  `json:"updated,omitempty"`
+	ID        string  `json:"id,omitempty"`
+	Title     string  `json:"title"`
+	Notes     string  `json:"notes"`
+	Due       *string `json:"due"` // RFC 3339, only the date counts; null clears it
+	Status    string  `json:"status"`
+	Updated   string  `json:"updated,omitempty"`
+	Completed string  `json:"completed,omitempty"` // when it was ticked, read only
 }
 
 // tasksAPI is the Google Tasks API used by the push.
@@ -58,6 +59,9 @@ type tasksAPI interface {
 	insertTask(ctx context.Context, listID string, task googleTask) (googleTask, error)
 	patchTask(ctx context.Context, listID, taskID string, patch any) (googleTask, error)
 	deleteTask(ctx context.Context, listID, taskID string) error
+	// changedTasks reads the tasks of the list changed since a time,
+	// completed and hidden ones included.
+	changedTasks(ctx context.Context, listID string, since time.Time) ([]googleTask, error)
 }
 
 // tasksClient calls Google with access tokens renewed from the refresh token.
@@ -184,4 +188,33 @@ func (c *tasksClient) deleteTask(ctx context.Context, listID, taskID string) err
 		return nil
 	}
 	return err
+}
+
+func (c *tasksClient) changedTasks(ctx context.Context, listID string, since time.Time) ([]googleTask, error) {
+	var all []googleTask
+	pageToken := ""
+	for page := 0; page < 50; page++ {
+		query := url.Values{
+			"showCompleted": {"true"},
+			"showHidden":    {"true"},
+			"maxResults":    {"100"},
+			"updatedMin":    {since.UTC().Format(time.RFC3339)},
+		}
+		if pageToken != "" {
+			query.Set("pageToken", pageToken)
+		}
+		var answer struct {
+			Items         []googleTask `json:"items"`
+			NextPageToken string       `json:"nextPageToken"`
+		}
+		if err := c.call(ctx, http.MethodGet, "/lists/"+url.PathEscape(listID)+"/tasks?"+query.Encode(), nil, &answer); err != nil {
+			return nil, err
+		}
+		all = append(all, answer.Items...)
+		if answer.NextPageToken == "" {
+			break
+		}
+		pageToken = answer.NextPageToken
+	}
+	return all, nil
 }

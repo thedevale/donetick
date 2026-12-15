@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,9 +22,10 @@ const (
 // cheap fingerprint of the chores each minute and reconciles when it moves,
 // or every 15 minutes anyway (the horizon and the day move with time).
 type worker struct {
-	h      *Handler
-	wake   chan struct{}
-	newAPI func(refreshToken string) tasksAPI
+	h         *Handler
+	wake      chan struct{}
+	newAPI    func(refreshToken string) tasksAPI
+	completer completer
 
 	mu    sync.Mutex
 	users map[int]*workerUser
@@ -153,29 +155,52 @@ func (w *worker) runUser(ctx context.Context, userID int, forced bool) error {
 	if !forced && now.Before(s.retryAt) {
 		return nil
 	}
-	fingerprint, err := choresFingerprint(ctx, h, user.CircleID, settings)
-	if err != nil {
-		return err
-	}
-	if !forced && fingerprint == s.fingerprint && now.Sub(s.lastRound) < fullRoundEach && s.failures == 0 {
-		return nil
-	}
-
 	if s.api == nil || s.apiFor != string(account.RefreshTokenEnc) {
 		token, err := h.sealer.open(userID, account.RefreshTokenEnc)
 		if err != nil {
-			return w.record(ctx, userID, s, roundResult{}, fmt.Errorf("the stored Google token cannot be read: connect Google again"), true)
+			return w.record(ctx, userID, s, roundResult{}, nil, fmt.Errorf("the stored Google token cannot be read: connect Google again"), true)
 		}
 		s.api, s.apiFor = w.newAPI(token), string(account.RefreshTokenEnc)
 	}
 	p := &pusher{db: h.db, chores: h.chores, baseURL: h.publicHost, now: h.now}
 	roundCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	result, err := p.reconcile(roundCtx, *user, settings, s.api)
-	cancel()
-	s.lastRound = now
-	if err == nil {
-		s.fingerprint = fingerprint
+	defer cancel()
+
+	// Read first: a tick on Google completes the chore, and the push below
+	// then sees the chore as it is after that.
+	pulled, problems, err := p.pull(roundCtx, *user, s.api, w.completer)
+	if err != nil {
+		return w.fail(ctx, userID, s, now, roundResult{}, problems, err)
 	}
+	if pulled.Completed+pulled.Reopened+pulled.Refused > 0 {
+		logging.FromContext(ctx).Info("gtasks: read from Google", "userID", userID, "completed", pulled.Completed,
+			"reopened", pulled.Reopened, "refused", pulled.Refused)
+	}
+
+	fingerprint, err := choresFingerprint(ctx, h, user.CircleID, settings)
+	if err != nil {
+		return err
+	}
+	if !forced && !pulled.changedDonetick() && fingerprint == s.fingerprint && now.Sub(s.lastRound) < fullRoundEach && s.failures == 0 {
+		if len(problems) > 0 {
+			return w.record(ctx, userID, s, roundResult{Open: -1}, problems, nil, false)
+		}
+		return nil
+	}
+	result, err := p.reconcile(roundCtx, *user, settings, s.api)
+	return w.fail(ctx, userID, s, now, result, problems, err)
+}
+
+// fail books the end of a round: success, a pause before retrying, or a
+// refused token.
+func (w *worker) fail(ctx context.Context, userID int, s *workerUser, now time.Time, result roundResult, problems []string, err error) error {
+	if err == nil {
+		fingerprint, ferr := w.currentFingerprint(ctx, userID)
+		if ferr == nil {
+			s.fingerprint = fingerprint
+		}
+	}
+	s.lastRound = now
 	var g *googleError
 	authFailed := errors.As(err, &g) && g.Auth
 	if err != nil && !authFailed {
@@ -192,27 +217,46 @@ func (w *worker) runUser(ctx context.Context, userID int, forced bool) error {
 		logging.FromContext(ctx).Info("gtasks: pushed", "userID", userID, "created", result.Created,
 			"updated", result.Updated, "completed", result.Completed, "reopened", result.Reopened, "removed", result.Removed)
 	}
-	return w.record(ctx, userID, s, result, err, authFailed)
+	return w.record(ctx, userID, s, result, problems, err, authFailed)
 }
 
-// record keeps what the settings page shows about the last round.
-func (w *worker) record(ctx context.Context, userID int, s *workerUser, result roundResult, roundErr error, authFailed bool) error {
+func (w *worker) currentFingerprint(ctx context.Context, userID int) (string, error) {
+	settings, err := w.h.loadSettings(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	user, err := loadPushUser(ctx, w.h, userID)
+	if err != nil || user == nil {
+		return "", errors.New("user not found")
+	}
+	return choresFingerprint(ctx, w.h, user.CircleID, settings)
+}
+
+// record keeps what the settings page shows about the last round. Problems
+// are ticks on Google Donetick did not take; they are shown, not retried.
+// result.Open < 0 means the round did not count the tasks.
+func (w *worker) record(ctx context.Context, userID int, s *workerUser, result roundResult, problems []string, roundErr error, authFailed bool) error {
 	h := w.h
 	updates := map[string]any{}
-	if roundErr == nil {
+	message := strings.Join(problems, "; ")
+	if roundErr != nil {
+		message = strings.TrimPrefix(roundErr.Error()+"; "+message, "; ")
+		message = strings.TrimSuffix(message, "; ")
+	}
+	if len(message) > 480 {
+		message = message[:480]
+	}
+	if message == "" {
+		updates["last_error"] = nil
+	} else {
+		updates["last_error"] = message
+	}
+	if roundErr == nil && result.Open >= 0 {
 		now := h.now().UTC()
 		updates["last_sync_at"] = &now
-		updates["last_error"] = nil
+	}
+	if result.Open >= 0 && (roundErr == nil || result.Open > 0) {
 		updates["synced_count"] = result.Open
-	} else {
-		message := roundErr.Error()
-		if len(message) > 480 {
-			message = message[:480]
-		}
-		updates["last_error"] = message
-		if result.Open > 0 {
-			updates["synced_count"] = result.Open
-		}
 	}
 	if result.LastPush != nil {
 		updates["last_push_ms"] = result.LastPush.Milliseconds()
@@ -230,15 +274,16 @@ func (w *worker) record(ctx context.Context, userID int, s *workerUser, result r
 func loadPushUser(ctx context.Context, h *Handler, userID int) (*pushUser, error) {
 	var rows []struct {
 		ID       int
+		Username string
 		CircleID int
 		Timezone string
 	}
-	err := h.db.WithContext(ctx).Table("users").Select("id, circle_id, timezone").
+	err := h.db.WithContext(ctx).Table("users").Select("id, username, circle_id, timezone").
 		Where("id = ? AND (disabled IS NULL OR disabled = ?)", userID, false).Limit(1).Scan(&rows).Error
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
-	return &pushUser{ID: rows[0].ID, CircleID: rows[0].CircleID, Timezone: rows[0].Timezone}, nil
+	return &pushUser{ID: rows[0].ID, Username: rows[0].Username, CircleID: rows[0].CircleID, Timezone: rows[0].Timezone}, nil
 }
 
 // choresFingerprint changes when a chore of the circle is written, added,

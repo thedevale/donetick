@@ -178,7 +178,17 @@ Come funziona l'invio:
   `Retry-After`); token rifiutato: stato `needs_reconnect`, l'invio si ferma finché non ricolleghi;
 - scollegare spegne l'invio e dimentica lista e collegamenti (i task restano su Google).
 
-La lettura da Google (task spuntati su Google che chiudono l'attività) non c'è ancora.
+Lettura da Google, a ogni giro (una sola chiamata al minuto, `updatedMin` dall'ultima lettura):
+
+- un task **spuntato su Google** completa l'attività in Donetick passando dalla rotta dell'app
+  (`POST /api/v1/chores/:id/do`, chiamata dentro il processo come l'utente, con un JWT che non
+  esce mai): valgono finestra di completamento, approvazioni, ricorrenze, rotazione e punti.
+  L'ora del completamento è quella della spunta;
+- attività con `completionMode: source_verified`: la spunta su Google viene tolta (si chiudono
+  solo dalla fonte, e le note del task lo dicono);
+- spunta rifiutata da Donetick (per esempio fuori dalla finestra di completamento): viene tolta
+  anche su Google e il motivo compare nella pagina;
+- ogni spunta vale una volta sola; titolo, date e note cambiati su Google non tornano indietro.
 
 | Rotta | Cosa fa |
 |---|---|
