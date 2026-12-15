@@ -47,6 +47,7 @@ type ChoreMetadata struct {
 	EventAt          *time.Time `json:"eventAt" gorm:"column:event_at"`              // the event itself (a live, a meeting), not the due date
 	EventAllDay      bool       `json:"eventAllDay" gorm:"column:event_all_day;not null;default:false"`
 	PlannedDate      *string    `json:"plannedDate" gorm:"column:planned_date;size:10"` // YYYY-MM-DD: the day the work is planned for
+	GroupID          *int       `json:"groupId" gorm:"column:group_id;index"`           // the chore group it is shown in (fork alexdev)
 }
 
 // ChoreSource is the API shape of the source columns.
@@ -127,6 +128,12 @@ type ChoreMetadataPatch struct {
 	EventAt     *string           `json:"eventAt"` // RFC 3339; "" clears
 	EventAllDay *bool             `json:"eventAllDay"`
 	PlannedDate *string           `json:"plannedDate"` // YYYY-MM-DD; "" clears
+	// Group: groupId 0 takes the chore out of its group. groupKey finds the
+	// group with that stable key, creating it (named groupName, or the key)
+	// when missing; "" takes the chore out. Resolved by the handler.
+	GroupID   *int    `json:"groupId"`
+	GroupKey  *string `json:"groupKey"`
+	GroupName *string `json:"groupName"`
 }
 
 type ChoreSourcePatch struct {
@@ -146,7 +153,8 @@ type ChoreSourceSyncPatch struct {
 // IsEmpty reports whether the patch changes nothing.
 func (p ChoreMetadataPatch) IsEmpty() bool {
 	return p.Source == nil && p.DueOrigin == nil && p.DueReason == nil &&
-		p.EventAt == nil && p.EventAllDay == nil && p.PlannedDate == nil
+		p.EventAt == nil && p.EventAllDay == nil && p.PlannedDate == nil &&
+		p.GroupID == nil && p.GroupKey == nil && p.GroupName == nil
 }
 
 func oneOf(value string, allowed []string) bool {
@@ -244,6 +252,17 @@ func (p ChoreMetadataPatch) Apply(current ChoreMetadata, now time.Time) (ChoreMe
 		next.EventAllDay = *p.EventAllDay
 	}
 	applyText(&next.PlannedDate, p.PlannedDate)
+	if p.GroupID != nil {
+		if *p.GroupID < 0 {
+			return current, errors.New("groupId must be a group id, or 0 to take the chore out of its group")
+		}
+		if *p.GroupID == 0 {
+			next.GroupID = nil
+		} else {
+			id := *p.GroupID
+			next.GroupID = &id
+		}
+	}
 
 	if err := next.Validate(); err != nil {
 		return current, err
@@ -348,5 +367,6 @@ func (m ChoreMetadata) Columns() map[string]interface{} {
 		"event_at":           m.EventAt,
 		"event_all_day":      m.EventAllDay,
 		"planned_date":       m.PlannedDate,
+		"group_id":           m.GroupID,
 	}
 }

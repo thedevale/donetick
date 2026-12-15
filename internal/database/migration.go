@@ -87,6 +87,7 @@ func Migration(db *gorm.DB) error {
 		projModel.Project{},
 		projModel.ProjectMember{},
 		projModel.ProjectSection{},
+		chModel.ChoreGroup{}, // fork alexdev
 		projModel.ProjectViewPreference{},
 		filterModel.Filter{},
 		migrations.Migration{},

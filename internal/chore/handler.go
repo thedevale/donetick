@@ -688,7 +688,7 @@ func (h *Handler) createChore(c *gin.Context, currentUser *uModel.UserDetails, c
 		return 400, gin.H{"error": err.Error()}
 	}
 	// fork alexdev: structured metadata, with a source id unique in the circle.
-	metadata, status, body := h.applyMetadataPatch(c, currentUser.CircleID, 0, chModel.ChoreMetadata{}, choreReq.ChoreMetadataPatch)
+	metadata, status, body := h.applyMetadataPatch(c, currentUser.CircleID, 0, choreReq.ProjectID, chModel.ChoreMetadata{}, choreReq.ChoreMetadataPatch)
 	if status != 0 {
 		return status, body
 	}
@@ -1024,7 +1024,7 @@ func (h *Handler) EditChore(c *gin.Context) {
 		return
 	}
 	// fork alexdev: metadata fields that are absent or null are kept.
-	metadata, status, body := h.applyMetadataPatch(c, oldChore.CircleID, oldChore.ID, oldChore.ChoreMetadata, choreReq.ChoreMetadataPatch)
+	metadata, status, body := h.applyMetadataPatch(c, oldChore.CircleID, oldChore.ID, choreReq.ProjectID, oldChore.ChoreMetadata, choreReq.ChoreMetadataPatch)
 	if status != 0 {
 		c.JSON(status, body)
 		return
@@ -5059,6 +5059,18 @@ func Routes(router *gin.Engine, h *Handler, multiAuthMiddleware *auth.MultiAuthM
 	// if v, ok := binding.Validator.Engine().(*validator.Validate); ok {
 	// 	v.RegisterStructValidation(ChoreReqStructLevelValidation, ChoreReq{})
 	// }
+
+	// fork alexdev: chore groups.
+	groupRoutes := router.Group("api/v1/chore-groups")
+	groupRoutes.Use(multiAuthMiddleware.MiddlewareFunc())
+	groupRoutes.Use(auth.ImpersonationMiddleware(h.uRepo, h.circleRepo))
+	{
+		groupRoutes.GET("", h.ListChoreGroups)
+		groupRoutes.POST("", h.CreateChoreGroup)
+		groupRoutes.POST("/assign", h.AssignChoreGroup)
+		groupRoutes.PUT("/:id", h.UpdateChoreGroup)
+		groupRoutes.DELETE("/:id", h.DeleteChoreGroup)
+	}
 
 	choresRoutes := router.Group("api/v1/chores")
 	choresRoutes.Use(multiAuthMiddleware.MiddlewareFunc())

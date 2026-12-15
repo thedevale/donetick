@@ -234,6 +234,34 @@ I segreti vanno nell'ambiente del container, non nel file YAML:
 
 Permessi chiesti: `tasks`, più `openid` ed `email` solo per mostrare quale account è collegato.
 
+## Cosa cambia: gruppi di attività
+
+Un gruppo mostra attività simili come una sola voce espandibile. Raggruppa e basta: ogni attività resta indipendente, con il suo ID, cronologia, scadenza, `plannedDate`, priorità, source, azioni, ricorrenza e modalità di completamento. Le attività non diventano checklist e non vengono duplicate. Il gruppo non completa niente da solo: si completa attività per attività, con le verifiche della fonte (`source_verified`) intatte.
+
+- **Dati.** Tabella `chore_groups` (`id`, `circle_id`, `project_id`, `name`, `group_key` unica nel circle, `position`) e colonna `chores.group_id`.
+- **REST** (scope `chores:read` / `chores:write`):
+  - `GET /api/v1/chore-groups`: i gruppi con i conteggi `open` (attive) e `completed` (chiuse con almeno un completamento), contando solo le attività visibili all'utente;
+  - `POST /api/v1/chore-groups` (`name`, `projectId`, `groupKey`, `position`); 409 se la chiave esiste già;
+  - `PUT /api/v1/chore-groups/:id`: i campi assenti restano;
+  - `DELETE /api/v1/chore-groups/:id`: le attività escono dal gruppo e restano tutte;
+  - `POST /api/v1/chore-groups/assign` `{choreIds, groupId}` (0 = fuori dal gruppo): tutte o nessuna, e solo attività che l'utente può modificare. Cambia solo il gruppo e la `sync_version`.
+- **Sulle attività** (create/PUT, lite API, MCP):
+  - `groupId`: 0 toglie dal gruppo;
+  - `groupKey` (+ `groupName`): usa il gruppo con quella chiave o lo crea nel progetto dell'attività; `""` toglie dal gruppo.
+  - Un aggiornamento che non nomina il gruppo lo lascia com'è, anche un PUT completo con `groupId: null`. Le integrazioni attuali non lo cancellano.
+- **MCP:** `list_chore_groups`, `create_chore_group`, `update_chore_group`, `delete_chore_group`, `move_chores_to_group`; `groupId` / `groupKey` / `groupName` in `create_chore` e `update_chore`.
+- **Filtri:**
+  - condizione `plannedDate` nei filtri salvati, con gli stessi operatori di `dueDate` (`isOverdue` = pianificata prima di oggi);
+  - operatori `isForToday` (pianificata oggi, scaduta o in scadenza oggi) e `isForThisWeek` (pianificata o in scadenza nei prossimi 7 giorni). Li usano i filtri Oggi e Settimana del frontend.
+- **Frontend:**
+  - nelle viste Schede e Compatta i filtri lavorano sulle singole attività; poi i gruppi raccolgono quelle rimaste, e un gruppo senza risultati non compare;
+  - la riga del gruppo mostra aperte, arretrate, completate, prossima pianificazione e prossima scadenza;
+  - c'è un interruttore "Raggruppa" per la lista non raggruppata, più "Espandi tutti" e "Comprimi tutti";
+  - lo stato è salvato per utente nel `localStorage` del dispositivo;
+  - "Sposta in un gruppo" si trova nel menu dell'attività e nella selezione multipla.
+  - Le viste Lista e Bacheca dei progetti restano per sezioni, senza gruppi.
+- **Google Tasks:** nessun cambiamento. Ogni attività resta una task con la sua scadenza e il suo completamento.
+
 ## Immagine Docker
 
 La GitHub Action `.github/workflows/alexdev-image.yml`:

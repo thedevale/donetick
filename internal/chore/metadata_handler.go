@@ -5,6 +5,7 @@ package chore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -21,17 +22,71 @@ import (
 // applyMetadataPatch merges a request into the stored metadata and checks
 // that the source id is not used by another chore of the circle. It returns
 // an HTTP status and body when the request has to be refused.
-func (h *Handler) applyMetadataPatch(c *gin.Context, circleID, choreID int, current chModel.ChoreMetadata, patch chModel.ChoreMetadataPatch) (chModel.ChoreMetadata, int, gin.H) {
-	return applyChoreMetadataPatch(c, h.choreRepo, circleID, choreID, current, patch)
+func (h *Handler) applyMetadataPatch(c *gin.Context, circleID, choreID int, projectID *int, current chModel.ChoreMetadata, patch chModel.ChoreMetadataPatch) (chModel.ChoreMetadata, int, gin.H) {
+	return applyChoreMetadataPatch(c, h.choreRepo, circleID, choreID, projectID, current, patch)
 }
 
 type sourceFinder interface {
 	FindChoreIDBySource(ctx context.Context, circleID int, system, externalID string) (int, error)
+	GetChoreGroup(ctx context.Context, circleID, groupID int) (*chModel.ChoreGroup, error)
+	EnsureChoreGroup(ctx context.Context, circleID, createdBy int, key, name string, projectID *int) (int, error)
 }
 
-func applyChoreMetadataPatch(c *gin.Context, repo sourceFinder, circleID, choreID int, current chModel.ChoreMetadata, patch chModel.ChoreMetadataPatch) (chModel.ChoreMetadata, int, gin.H) {
+// resolveGroup turns groupKey (and groupName) into groupId, creating the
+// group when the key is new, and checks that a groupId is a group of the
+// circle. projectID is the chore's project, given to a group created here.
+func resolveGroup(c *gin.Context, repo sourceFinder, circleID int, projectID *int, patch *chModel.ChoreMetadataPatch) (int, gin.H) {
+	if patch.GroupKey != nil {
+		key, err := chModel.CleanGroupKey(*patch.GroupKey)
+		if err != nil {
+			return http.StatusBadRequest, gin.H{"error": err.Error()}
+		}
+		if key == "" {
+			if patch.GroupID != nil && *patch.GroupID != 0 {
+				return http.StatusBadRequest, gin.H{"error": "send either groupId or groupKey"}
+			}
+			none := 0
+			patch.GroupID = &none
+		} else {
+			name := ""
+			if patch.GroupName != nil {
+				if name, err = chModel.CleanGroupName(*patch.GroupName); err != nil {
+					return http.StatusBadRequest, gin.H{"error": err.Error()}
+				}
+			}
+			createdBy := 0
+			if user, ok := auth.CurrentUser(c); ok {
+				createdBy = user.ID
+			}
+			id, err := repo.EnsureChoreGroup(c, circleID, createdBy, key, name, projectID)
+			if err != nil {
+				return http.StatusInternalServerError, gin.H{"error": "Failed to find or create the group"}
+			}
+			if patch.GroupID != nil && *patch.GroupID != 0 && *patch.GroupID != id {
+				return http.StatusBadRequest, gin.H{"error": "groupId and groupKey name different groups"}
+			}
+			patch.GroupID = &id
+		}
+	} else if patch.GroupName != nil {
+		return http.StatusBadRequest, gin.H{"error": "groupName goes with groupKey"}
+	}
+	if patch.GroupID != nil && *patch.GroupID > 0 {
+		if _, err := repo.GetChoreGroup(c, circleID, *patch.GroupID); err != nil {
+			if errors.Is(err, chRepo.ErrGroupNotFound) {
+				return http.StatusBadRequest, gin.H{"error": "groupId is not a group of this circle"}
+			}
+			return http.StatusInternalServerError, gin.H{"error": "Failed to read the group"}
+		}
+	}
+	return 0, nil
+}
+
+func applyChoreMetadataPatch(c *gin.Context, repo sourceFinder, circleID, choreID int, projectID *int, current chModel.ChoreMetadata, patch chModel.ChoreMetadataPatch) (chModel.ChoreMetadata, int, gin.H) {
 	if patch.IsEmpty() {
 		return current, 0, nil
+	}
+	if status, body := resolveGroup(c, repo, circleID, projectID, &patch); status != 0 {
+		return current, status, body
 	}
 	next, err := patch.Apply(current, time.Now())
 	if err != nil {

@@ -94,7 +94,7 @@ func (h *API) CreateChore(c *gin.Context) {
 		}
 		actions = normalized
 	}
-	metadata, status, body := applyChoreMetadataPatch(c, h.choreRepo, user.CircleID, 0, chModel.ChoreMetadata{}, choreRequest.ChoreMetadataPatch)
+	metadata, status, body := applyChoreMetadataPatch(c, h.choreRepo, user.CircleID, 0, nil, chModel.ChoreMetadata{}, choreRequest.ChoreMetadataPatch)
 	if status != 0 {
 		c.JSON(status, body)
 		return
@@ -307,7 +307,7 @@ func (h *API) UpdateChore(c *gin.Context) {
 
 	// fork alexdev: only the metadata fields the request carries change.
 	if !choreRequest.ChoreMetadataPatch.IsEmpty() {
-		metadata, status, body := applyChoreMetadataPatch(c, h.choreRepo, existingChore.CircleID, existingChore.ID, existingChore.ChoreMetadata, choreRequest.ChoreMetadataPatch)
+		metadata, status, body := applyChoreMetadataPatch(c, h.choreRepo, existingChore.CircleID, existingChore.ID, existingChore.ProjectID, existingChore.ChoreMetadata, choreRequest.ChoreMetadataPatch)
 		if status != 0 {
 			c.JSON(status, body)
 			return

@@ -20,6 +20,8 @@ const (
 	ConditionTypeLabel     ConditionType = "label"
 	ConditionTypeProject   ConditionType = "project"
 	ConditionTypePoints    ConditionType = "points"
+	// fork alexdev: the planned day, with the dueDate operators.
+	ConditionTypePlannedDate ConditionType = "plannedDate"
 )
 
 // ConditionOperator represents operators for different condition types
@@ -77,7 +79,7 @@ var noValueOperators = map[ConditionOperator]bool{
 
 // FilterCondition represents a single condition in a filter
 type FilterCondition struct {
-	Type     string      `json:"type" binding:"required,oneof=assignee createdBy priority status dueDate label project points"`
+	Type     string      `json:"type" binding:"required,oneof=assignee createdBy priority status dueDate plannedDate label project points"`
 	Operator string      `json:"operator" binding:"required"`
 	Value    interface{} `json:"value"`
 }

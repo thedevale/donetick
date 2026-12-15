@@ -31,7 +31,7 @@ type runner func(s *session, arguments json.RawMessage) (apiResponse, error)
 
 // tools is the list served by tools/list, in a fixed order so clients can
 // cache it.
-var tools = slices.Concat(choreTools, labelTools, projectTools, filterTools, thingTools)
+var tools = slices.Concat(choreTools, groupTools, labelTools, projectTools, filterTools, thingTools)
 
 func findTool(name string) (tool, bool) {
 	for _, t := range tools {

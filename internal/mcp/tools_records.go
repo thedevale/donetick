@@ -205,6 +205,8 @@ var filterProperties = schema{
 			"- status: is or isNot; value is 0 (not started), 1 (in progress), 2 (paused) or 3 (waiting for approval), or a list of them.\n" +
 			"- dueDate: isOverdue, isDueToday, isDueTomorrow, isDueThisWeek, isDueThisMonth, hasDueDate or hasNoDueDate, without a value; " +
 			"before or after with a date; between with a list of two dates.\n" +
+			"- plannedDate: the day the chore is planned for, with the dueDate operators: isOverdue (planned before today), isDueToday, " +
+			"isDueTomorrow, isDueThisWeek, isDueThisMonth, hasDueDate (has a planned day), hasNoDueDate (no planned day), before, after, between.\n" +
 			"- label: has or doesNotHave; value is a label id or a list of them.\n" +
 			"- project: is or isNot; value is a project id or a list of them.\n" +
 			"- points: equals, greaterThan, lessThan, greaterThanOrEqual or lessThanOrEqual; value is a number.",
@@ -213,7 +215,7 @@ var filterProperties = schema{
 			"additionalProperties": false,
 			"required":             []string{"type", "operator"},
 			"properties": schema{
-				"type":     oneOf("What the condition looks at.", "assignee", "createdBy", "priority", "status", "dueDate", "label", "project", "points"),
+				"type":     oneOf("What the condition looks at.", "assignee", "createdBy", "priority", "status", "dueDate", "plannedDate", "label", "project", "points"),
 				"operator": property("string", "How the chore is compared with the value."),
 				"value":    schema{"description": "What to compare with. Left out for operators that need no value."},
 			},

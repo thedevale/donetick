@@ -354,6 +354,10 @@ var choreProperties = schema{
 	"eventAt":     property("string", "When the event the chore is about happens (a live, a meeting), apart from dueDate. "+timestampHelp+" \"\" clears it."),
 	"eventAllDay": property("boolean", "The event lasts the whole day of eventAt."),
 	"plannedDate": property("string", "Day the user plans to work on the chore, YYYY-MM-DD. It is not the deadline: setting, changing or clearing it never moves dueDate, and changing dueDate never touches it. It may fall before or after dueDate. Leave it out to keep it, \"\" removes it."),
+	// fork alexdev: chore groups. A group only shows chores together: each keeps its own dates, history and completion.
+	"groupId":   nullable("integer", "Id of the chore group (see list_chore_groups) the chore is shown in. 0 takes it out of its group. Leave it out to keep the group."),
+	"groupKey":  property("string", "Stable key of a group, for integrations, for example anytype:altrove-marketing. The group with this key is used, or created (named groupName) when missing. \"\" takes the chore out of its group. Leave it out to keep the group."),
+	"groupName": property("string", "Name for a group created through groupKey. Only with groupKey; an existing group keeps its name."),
 }
 
 // choreArguments are the arguments of create_chore and update_chore. They are
@@ -386,6 +390,9 @@ type choreArguments struct {
 	EventAt              *string               `json:"eventAt"`     // fork alexdev
 	EventAllDay          *bool                 `json:"eventAllDay"` // fork alexdev
 	PlannedDate          *string               `json:"plannedDate"` // fork alexdev
+	GroupID              *int                  `json:"groupId"`     // fork alexdev
+	GroupKey             *string               `json:"groupKey"`    // fork alexdev
+	GroupName            *string               `json:"groupName"`   // fork alexdev
 }
 
 type choreSource struct {
@@ -462,7 +469,7 @@ func (a *choreArguments) apply(chore, given object) {
 	overlay(chore, given,
 		"name", "description", "frequencyType", "frequency", "isRolling", "notification",
 		"assignedTo", "assignStrategy", "priority", "points", "projectId", "isPrivate", "requireApproval", "actions",
-		"source", "dueOrigin", "dueReason", "eventAt", "eventAllDay", "plannedDate")
+		"source", "dueOrigin", "dueReason", "eventAt", "eventAllDay", "plannedDate", "groupId", "groupKey", "groupName")
 
 	// Notification settings are changed one by one too, so adding another
 	// reminder does not silently reset the existing destination or templates.
@@ -604,7 +611,7 @@ func updateChore(s *session, arguments json.RawMessage) (apiResponse, error) {
 	delete(chore, "completionActions")
 	// fork alexdev: and so is the metadata, which keeps a sync time stamped by
 	// the server only when it is not sent back.
-	for _, field := range []string{"source", "dueOrigin", "dueReason", "eventAt", "eventAllDay", "plannedDate"} {
+	for _, field := range []string{"source", "dueOrigin", "dueReason", "eventAt", "eventAllDay", "plannedDate", "groupId"} {
 		delete(chore, field)
 	}
 	// The link to a thing is read under one name and written under another;

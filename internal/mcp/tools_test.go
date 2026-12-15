@@ -54,6 +54,11 @@ var toolRoutes = map[string]struct {
 	"list_things":               {`{}`, []string{"GET /api/v1/things"}},
 	"create_thing":              {`{"name":"Loads","type":"number","state":0}`, []string{"POST /api/v1/things"}},
 	"update_thing":              {`{"id":7,"name":"Loads"}`, []string{"GET /api/v1/things", "PUT /api/v1/things"}},
+	"list_chore_groups":         {`{}`, []string{"GET /api/v1/chore-groups"}},
+	"create_chore_group":        {`{"name":"Altrove"}`, []string{"POST /api/v1/chore-groups"}},
+	"update_chore_group":        {`{"id":7,"name":"Altrove"}`, []string{"PUT /api/v1/chore-groups/7"}},
+	"delete_chore_group":        {`{"id":7}`, []string{"DELETE /api/v1/chore-groups/7"}},
+	"move_chores_to_group":      {`{"choreIds":[7],"groupId":3}`, []string{"POST /api/v1/chore-groups/assign"}},
 	"set_thing_state":           {`{"id":7,"state":3}`, []string{"PUT /api/v1/things/7/state"}},
 	"delete_thing":              {`{"id":7}`, []string{"DELETE /api/v1/things/7"}},
 }
@@ -73,7 +78,7 @@ func recorder(requests *[]string) *session {
 // The maintainers want chores, labels, projects, filters and things within
 // reach of a model, and nothing that manages users, circles or tokens.
 func TestToolsUseOnlyTheirOwnRoutes(t *testing.T) {
-	allowed := regexp.MustCompile(`^(GET|POST|PUT|DELETE) /api/v1/(chores|labels|projects|filters|things)(/|$)`)
+	allowed := regexp.MustCompile(`^(GET|POST|PUT|DELETE) /api/v1/(chores|chore-groups|labels|projects|filters|things)(/|$)`)
 	require.Len(t, toolRoutes, len(tools), "every tool must be listed in toolRoutes")
 
 	for _, tool := range tools {
