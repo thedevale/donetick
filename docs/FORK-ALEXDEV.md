@@ -84,6 +84,32 @@ se l'ora scelta è 23:59. Quando carica una chore usa `allDay`, e per i server v
 ricade sul controllo delle 23:59. Chip e scheda della chore mostrano solo il giorno
 ("Oggi", "tra 3 giorni") per le chore all-day.
 
+## Cosa cambia: azioni rapide sulle chore
+
+Campo opzionale `actions`: pulsanti che **aprono** qualcosa (una pagina, un oggetto AnyType,
+ChatGPT con un prompt). Non eseguono nulla e non toccano il sistema d'origine; sono separati
+da `completionActions`, che agisce sulle Things al completamento.
+
+```json
+"actions": [
+  { "type": "chatgpt", "label": "Programma con ChatGPT", "prompt": "…", "primary": true, "order": 0 },
+  { "type": "link", "label": "Apri Review Server", "url": "https://…", "order": 1 },
+  { "type": "link", "label": "Apri in AnyType", "url": "anytype://object?objectId=…&spaceId=…", "order": 2 }
+]
+```
+
+- Tipi: `link` (`url` con schema `http`, `https`, `mailto`, `tel` o `anytype`) e `chatgpt`
+  (`prompt`, aperto come `https://chatgpt.com/?q=<prompt codificato>`).
+- Limiti: 10 azioni, etichetta 60 caratteri, URL 2048, prompt 4000, una sola `primary`.
+  Valori fuori regola → 400. Il server ordina per `order`.
+- Dove: `POST`/`PUT /api/v1/chores/`, `GET /api/v1/chores/:id` e `/details`, liste, API lite
+  `/eapi/v1/chore` (aggiornamento parziale), tool MCP `create_chore`/`update_chore`/`get_chore`.
+- In aggiornamento: campo assente o `null` → le azioni restano; `[]` → rimosse.
+- Frontend: dettaglio con tutte le azioni (per ChatGPT anche "Copia prompt"); card e viste di
+  progetto ne mostrano due (prima la principale) più "+N"; tasto destro o pressione lunga
+  copiano link o prompt. Un prompt troppo lungo per l'indirizzo viene copiato invece che aperto.
+- Editor: sezione "Azioni rapide" con tipo, etichetta, indirizzo o prompt, principale, ordine.
+
 ## Immagine Docker
 
 La GitHub Action `.github/workflows/alexdev-image.yml`:

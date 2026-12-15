@@ -1,6 +1,7 @@
 package chore
 
 import (
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -84,6 +85,15 @@ func (h *API) CreateChore(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "Chore name is required"})
 		return
 	}
+	var actions []chModel.ChoreAction
+	if choreRequest.Actions != nil {
+		normalized, err := chModel.NormalizeChoreActions(*choreRequest.Actions)
+		if err != nil {
+			c.JSON(400, gin.H{"error": err.Error()})
+			return
+		}
+		actions = normalized
+	}
 
 	// Parse due date if provided
 	var nextDueDate *time.Time
@@ -159,6 +169,7 @@ func (h *API) CreateChore(c *gin.Context) {
 		AllDay:         allDay,
 		CreatedAt:      time.Now().UTC(),
 		ProjectID:      choreRequest.ProjectID,
+		Actions:        actions,
 	}
 
 	// Same path as the app: takes the project's lock, inherits its privacy and keeps
@@ -269,6 +280,23 @@ func (h *API) UpdateChore(c *gin.Context) {
 	}
 	if choreRequest.ForceUnarchive {
 		updates["is_active"] = true
+	}
+	// fork alexdev: actions are replaced only when the request carries them.
+	if choreRequest.Actions != nil {
+		normalized, err := chModel.NormalizeChoreActions(*choreRequest.Actions)
+		if err != nil {
+			c.JSON(400, gin.H{"error": err.Error()})
+			return
+		}
+		if normalized == nil {
+			normalized = []chModel.ChoreAction{}
+		}
+		encoded, err := json.Marshal(normalized)
+		if err != nil {
+			c.JSON(500, gin.H{"error": "Error encoding actions"})
+			return
+		}
+		updates["actions"] = string(encoded)
 	}
 
 	err = h.choreRepo.UpdateChoreFields(c, choreID, updates)

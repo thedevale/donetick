@@ -315,6 +315,7 @@ func (h *Handler) signAttachments(c *gin.Context, attachments []storageModel.Sto
 // region: request models
 type ChoreReq struct {
 	CompletionActions    *[]chModel.CompletionAction   `json:"completionActions"`
+	Actions              *[]chModel.ChoreAction        `json:"actions"` // fork alexdev: absent or null keeps the current actions on update, [] removes them
 	ID                   int                           `json:"id"`
 	Name                 string                        `json:"name" binding:"required"`
 	FrequencyType        chModel.FrequencyType         `json:"frequencyType" binding:"required,oneof=once daily weekly monthly yearly adaptive interval days_of_the_week day_of_the_month trigger no_repeat always"`
@@ -682,6 +683,9 @@ func (h *Handler) createChore(c *gin.Context, currentUser *uModel.UserDetails, c
 	if err := h.validateCompletionActions(c, choreReq.CompletionActions, currentUser.ID); err != nil {
 		return 400, gin.H{"error": err.Error()}
 	}
+	if err := normalizeChoreActions(choreReq.Actions); err != nil {
+		return 400, gin.H{"error": err.Error()}
+	}
 	warnings := setCreateChoreDefaults(&choreReq)
 
 	// The client sends the first due date directly, so it is the one occurrence
@@ -744,6 +748,9 @@ func (h *Handler) createChore(c *gin.Context, currentUser *uModel.UserDetails, c
 	}
 	if choreReq.CompletionActions != nil {
 		createdChore.CompletionActions = *choreReq.CompletionActions
+	}
+	if choreReq.Actions != nil {
+		createdChore.Actions = *choreReq.Actions
 	}
 	assigneeIDs := make([]int, 0, len(choreReq.Assignees))
 	for _, assignee := range choreReq.Assignees {
@@ -1002,6 +1009,13 @@ func (h *Handler) EditChore(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	// fork alexdev: an update without actions keeps them, like completionActions.
+	if choreReq.Actions == nil {
+		choreReq.Actions = &oldChore.Actions
+	} else if err := normalizeChoreActions(choreReq.Actions); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
 	// Labels are only touched when the request carries them: an update without
 	// labelsV2 keeps the chore's current labels.
 	if choreReq.LabelsV2 != nil {
@@ -1105,6 +1119,7 @@ func (h *Handler) EditChore(c *gin.Context) {
 
 	updatedChore := &chModel.Chore{ // TODO: Assignees are missing
 		CompletionActions:      *choreReq.CompletionActions,
+		Actions:                *choreReq.Actions,
 		ID:                     choreReq.ID,
 		Name:                   choreReq.Name,
 		FrequencyType:          choreReq.FrequencyType,
@@ -5066,6 +5081,23 @@ func Routes(router *gin.Engine, h *Handler, multiAuthMiddleware *auth.MultiAuthM
 		choresRoutes.POST("/:id/nudge", h.SendNudgeNotification)
 		choresRoutes.POST("/:id/undo", h.UndoChore)
 	}
+}
+
+// normalizeChoreActions validates the actions of a request in place.
+// fork alexdev
+func normalizeChoreActions(actions *[]chModel.ChoreAction) error {
+	if actions == nil {
+		return nil
+	}
+	normalized, err := chModel.NormalizeChoreActions(*actions)
+	if err != nil {
+		return err
+	}
+	if normalized == nil {
+		normalized = []chModel.ChoreAction{}
+	}
+	*actions = normalized
+	return nil
 }
 
 func (h *Handler) validateCompletionActions(c *gin.Context, actions *[]chModel.CompletionAction, ownerID int) error {

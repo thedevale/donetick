@@ -1468,6 +1468,7 @@ func (r *ChoreRepository) GetChoreDetailByID(c context.Context, choreID int, cir
 		chores.is_private,
 		chores.assign_strategy,
 		chores.project_id,
+		chores.actions,
 		chores.sync_version,
 		CAST(MAX(time_sessions.duration) AS INTEGER) as duration,
 		time_sessions.start_time as start_time,

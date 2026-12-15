@@ -246,6 +246,28 @@ var choreProperties = schema{
 	"projectId":       nullable("integer", "Id of the project the chore belongs to, as returned by list_projects."),
 	"isPrivate":       property("boolean", "Show the chore only to its creator and assignees. A chore in a project is visible to whoever can see the project instead."),
 	"requireApproval": property("boolean", "Completions must be approved by a circle admin or manager before they count."),
+	// fork alexdev
+	"actions": schema{
+		"type": "array",
+		"description": "Buttons shown on the chore that take the user where the work is done. They only open things: " +
+			"nothing runs on completion and the source system is not touched. Replaces the current actions; [] removes them, " +
+			"left out keeps them. At most 10; at most one primary. The compact view shows the primary one first and two in all.",
+		"maxItems": 10,
+		"items": schema{
+			"type":                 "object",
+			"additionalProperties": false,
+			"properties": schema{
+				"type": oneOf("link opens url (a web page, or an AnyType object with anytype://object?objectId=…&spaceId=…); "+
+					"chatgpt opens ChatGPT with prompt filled in, with a Copy prompt fallback.", "link", "chatgpt"),
+				"label":   property("string", "Short readable label, up to 60 characters, for example \"Apri in AnyType\" or \"Programma con ChatGPT\"."),
+				"url":     property("string", "For link: http, https, mailto, tel or anytype address."),
+				"prompt":  property("string", "For chatgpt: the prompt, up to 4000 characters."),
+				"primary": property("boolean", "The main action of the chore."),
+				"order":   property("integer", "Display order, from 0. Ties keep the order of the list."),
+			},
+			"required": []string{"type", "label"},
+		},
+	},
 }
 
 // choreArguments are the arguments of create_chore and update_chore. They are
@@ -271,6 +293,17 @@ type choreArguments struct {
 	ProjectID            *int                  `json:"projectId"`
 	IsPrivate            *bool                 `json:"isPrivate"`
 	RequireApproval      *bool                 `json:"requireApproval"`
+	Actions              *[]choreAction        `json:"actions"` // fork alexdev
+}
+
+// choreAction mirrors the API's chore action; the API validates it.
+type choreAction struct {
+	Type    string  `json:"type"`
+	Label   string  `json:"label"`
+	URL     *string `json:"url,omitempty"`
+	Prompt  *string `json:"prompt,omitempty"`
+	Primary *bool   `json:"primary,omitempty"`
+	Order   *int    `json:"order,omitempty"`
 }
 
 type frequencyMetadata struct {
@@ -298,7 +331,7 @@ type notificationTemplate struct {
 // clears the field.
 func (a *choreArguments) check(given object) error {
 	err := notNull(given, "name", "allDay", "frequencyType", "frequency", "isRolling", "notification", "assignees",
-		"assignStrategy", "priority", "labels", "isPrivate", "requireApproval")
+		"assignStrategy", "priority", "labels", "isPrivate", "requireApproval", "actions")
 	if err == nil && a.DueDate != nil {
 		if isDay(*a.DueDate) {
 			if a.AllDay != nil && !*a.AllDay {
@@ -324,7 +357,7 @@ func isDay(value string) bool {
 func (a *choreArguments) apply(chore, given object) {
 	overlay(chore, given,
 		"name", "description", "frequencyType", "frequency", "isRolling", "notification",
-		"assignedTo", "assignStrategy", "priority", "points", "projectId", "isPrivate", "requireApproval")
+		"assignedTo", "assignStrategy", "priority", "points", "projectId", "isPrivate", "requireApproval", "actions")
 
 	// Notification settings are changed one by one too, so adding another
 	// reminder does not silently reset the existing destination or templates.
