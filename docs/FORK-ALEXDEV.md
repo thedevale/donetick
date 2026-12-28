@@ -157,7 +157,7 @@ Google Tasks (e quindi in Google Calendar). Da Google non si crea nulla.
 
 - collegamento dell'account Google (OAuth con PKCE e `state` firmato e monouso);
 - refresh token cifrato con AES-256-GCM;
-- filtri: progetti, attività senza data, ricorrenti, orizzonte, estratto della descrizione;
+- filtri: progetti, attività senza data, ricorrenti, orizzonte, descrizione nelle note;
 - **anteprima**: cosa andrebbe su Google e cosa resta fuori, con il motivo. Non scrive nulla;
 - **invio** (spento finché non lo accendi dall'interruttore nelle impostazioni).
 
@@ -170,9 +170,13 @@ Come funziona l'invio:
   `gtasks_links`. Modifica → stesso task aggiornato; scadenza spostata senza completare → stesso
   task spostato; completata → il task viene spuntato (resta su Google) e la ricorrenza successiva
   è un task nuovo; annullare il completamento lo riapre;
+- note del task: **in cima i link originali** dell'attività (azioni di tipo link, pagina della fonte, link tolti
+  dal titolo; ogni indirizzo una volta sola), **sotto la descrizione** intera come testo semplice, in
+  fondo orario, evento, fonte e link a Donetick. La descrizione va su Google solo con l'opzione
+  accesa (`notesExcerpt`); se è troppo lunga si accorcia lei (limite di Google: 8192 caratteri);
 - **riepilogo per gruppo**: due o più attività dello stesso gruppo che cadono nello stesso giorno
   (pianificazione, altrimenti scadenza) diventano un solo task "Nome del gruppo (N)". Le note
-  elencano le attività con scadenza e link. Un'attività da sola resta un task suo. Quando un
+  elencano le attività con scadenza, link originali, descrizione e link a Donetick. Un'attività da sola resta un task suo. Quando un
   giorno scende a una sola attività, il riepilogo sparisce e torna il task singolo. Spuntare il
   riepilogo su Google non completa niente: la spunta viene tolta e la pagina lo segnala;
 - Google Tasks non accetta orari dalle app esterne: l'ora resta nelle note ("Entro le 13:30");

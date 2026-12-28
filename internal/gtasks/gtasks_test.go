@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"donetick.com/core/config"
 	chModel "donetick.com/core/internal/chore/model"
@@ -190,7 +191,7 @@ func TestBuildPreview(t *testing.T) {
 		timed := tasks[1]
 		require.Equal(t, "Montare il video", timed.Title)
 		require.Equal(t, "2026-12-16", *timed.Due)
-		require.Equal(t, "⏰ Entro le 20:30\nFonte: Review Server\nAzioni: Apri Notion\nhttps://dt.example/chores/1", timed.Notes)
+		require.Equal(t, "Apri Notion: https://x\nhttps://app.notion.com/p/x\n\n⏰ Entro le 20:30\nFonte: Review Server\nhttps://dt.example/chores/1", timed.Notes)
 		require.NotContains(t, timed.Notes, "segreto")
 
 		planned := tasks[6]
@@ -232,12 +233,65 @@ func TestBuildPreview(t *testing.T) {
 		require.Equal(t, ReasonProject, excluded[4])
 	})
 
-	t.Run("excerpt only when asked", func(t *testing.T) {
-		withExcerpt := in
-		withExcerpt.Settings.NotesExcerpt = true
-		tasks, _ := byID(buildPreview(withExcerpt))
-		require.Contains(t, tasks[1].Notes, "segreto")
+	t.Run("description only when asked", func(t *testing.T) {
+		withDescription := in
+		withDescription.Settings.NotesExcerpt = true
+		tasks, _ := byID(buildPreview(withDescription))
+		require.Equal(t, "Apri Notion: https://x\nhttps://app.notion.com/p/x\n\nsegreto\n\n⏰ Entro le 20:30\nFonte: Review Server\nhttps://dt.example/chores/1", tasks[1].Notes)
 	})
+}
+
+func TestNotesLinksThenDescription(t *testing.T) {
+	in := previewInput{UserID: 1, UserTimezone: "Europe/Rome", BaseURL: "https://dt.example", Settings: DefaultSettings(1)}
+	in.Settings.NotesExcerpt = true
+	chore := &chModel.Chore{ID: 7, Name: "Ticket", Description: strPtr("<p>Primo</p><p>Vedi <a href=\"https://doc\">il documento</a></p>"),
+		Actions: []chModel.ChoreAction{
+			{Type: "link", Label: "Apri ticket", URL: "https://crm/1"},
+			{Type: "chatgpt", Label: "Programma con ChatGPT", Prompt: "vedi https://crm/1"},
+		}}
+	chore.SourceSystem, chore.SourceExternalID, chore.SourceURL = strPtr("my-invoices"), strPtr("ticket:1"), strPtr("https://crm/1")
+	require.Equal(t, "Apri ticket: https://crm/1\n\nPrimo\nVedi il documento (https://doc)\n\nFonte: My-Invoices\nAzioni: Programma con ChatGPT\nhttps://dt.example/chores/7", taskNotes(chore, in))
+
+	chore.Actions = nil
+	require.True(t, strings.HasPrefix(taskNotes(chore, in), "My-Invoices: https://crm/1\n\nPrimo"), "the source page when no action opens it")
+
+	chore.Description = strPtr(strings.Repeat("è", 9000))
+	notes := taskNotes(chore, in)
+	require.LessOrEqual(t, utf8.RuneCountInString(notes), maxNotes)
+	require.True(t, strings.HasPrefix(notes, "My-Invoices: https://crm/1\n\nè"))
+	require.True(t, strings.HasSuffix(notes, "…\n\nFonte: My-Invoices\nhttps://dt.example/chores/7"), "only the description is cut")
+}
+
+func TestPlainText(t *testing.T) {
+	require.Equal(t, "Uno\n\n• due\n- tre <mese> a < b", plainText("Uno\r\n\r\n\r\n\r\n• due  \r\n- tre <mese> a < b\r\n"))
+	require.Equal(t, "l'uno & due\n• a\n• b\nhttps://x", plainText("<p>l&#x27;uno &amp; <em>due</em></p><ul><li><p>a</p></li><li>b</li></ul><p><a href=\"https://x\">https://x</a></p>"))
+}
+
+func TestSummaryNotes(t *testing.T) {
+	in := previewInput{UserID: 1, UserTimezone: "Europe/Rome", BaseURL: "https://dt.example", Settings: DefaultSettings(1)}
+	in.Settings.NotesExcerpt = true
+	chores := map[int]*chModel.Chore{}
+	var members []PreviewTask
+	var heads []string
+	for id := 1; id <= 3; id++ {
+		chores[id] = &chModel.Chore{ID: id, Description: strPtr("Testo\nlungo"),
+			Actions: []chModel.ChoreAction{{Type: "link", Label: "Apri", URL: fmt.Sprintf("https://x/%d", id)}}}
+		members = append(members, PreviewTask{ChoreID: id})
+		heads = append(heads, fmt.Sprintf("• Post %d", id))
+	}
+	notes := summaryNotes(heads, members, chores, in)
+	require.True(t, strings.HasPrefix(notes, "• Post 1\n  Apri: https://x/1\n  Testo\n  lungo\n  https://dt.example/chores/1\n\n• Post 2\n"), notes)
+
+	chores[1].Description = strPtr(strings.Repeat("riga\n", 3000))
+	notes = summaryNotes(heads, members, chores, in)
+	require.LessOrEqual(t, utf8.RuneCountInString(notes), maxNotes)
+	require.Contains(t, notes, "https://dt.example/chores/3", "a long description never hides the others")
+	require.Contains(t, notes, "Riepilogo:")
+
+	chores[2].Actions[0].URL = "https://x/" + strings.Repeat("a", 9000)
+	notes = summaryNotes(heads, members, chores, in)
+	require.Contains(t, notes, "https://dt.example/chores/3")
+	require.NotContains(t, notes, "https://x/")
 }
 
 // fakeGoogle answers the token, revoke and Tasks endpoints.

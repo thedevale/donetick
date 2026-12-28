@@ -2,10 +2,12 @@ package gtasks
 
 import (
 	"fmt"
+	"html"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	chModel "donetick.com/core/internal/chore/model"
 )
@@ -205,7 +207,7 @@ func summaryTask(groupID int, day string, members []PreviewTask, chores map[int]
 		return a.ID < b.ID
 	})
 	ids := make([]int, 0, len(members))
-	lines := make([]string, 0, len(members)+1)
+	heads := make([]string, 0, len(members))
 	recurring := false
 	project := ""
 	for _, member := range members {
@@ -224,19 +226,51 @@ func summaryTask(groupID int, day string, members []PreviewTask, chores map[int]
 				line += " · scade " + due.Format("02/01 15:04")
 			}
 		}
-		lines = append(lines, line, fmt.Sprintf("  %s/chores/%d", in.BaseURL, chore.ID))
+		heads = append(heads, line)
 	}
-	lines = append(lines, "", "Riepilogo: le attività si spuntano una per una in Donetick; la spunta qui viene tolta.")
 	dueDay := day
 	return PreviewTask{
 		ChoreID:   summaryChoreID(groupID),
 		Title:     truncate(fmt.Sprintf("%s (%d)", in.GroupNames[groupID], len(members)), 1024),
-		Notes:     truncate(strings.Join(lines, "\n"), 8000),
+		Notes:     summaryNotes(heads, members, chores, in),
 		Due:       &dueDay,
 		Project:   project,
 		Recurring: recurring,
 		Members:   ids,
 	}
+}
+
+// summaryNotes lists the chores of a summary: for each one its links, its
+// description and the way back to Donetick. The descriptions share the room
+// left by the rest, so a long one never hides the chores after it.
+func summaryNotes(heads []string, members []PreviewTask, chores map[int]*chModel.Chore, in previewInput) string {
+	const footer = "Riepilogo: le attività si spuntano una per una in Donetick; la spunta qui viene tolta."
+	render := func(withLinks bool, room int) string {
+		blocks := make([]string, 0, len(members)+1)
+		for i, member := range members {
+			chore := chores[member.ChoreID]
+			lines := []string{heads[i]}
+			if withLinks {
+				lines = append(lines, originalLinks(chore)...)
+			}
+			if text := descriptionText(chore, in); text != "" && room > 0 {
+				lines = append(lines, strings.Split(truncate(text, room), "\n")...)
+			}
+			lines = append(lines, fmt.Sprintf("%s/chores/%d", in.BaseURL, chore.ID))
+			blocks = append(blocks, strings.Join(lines, "\n  "))
+		}
+		return strings.Join(append(blocks, footer), "\n\n")
+	}
+	base := render(true, 0)
+	if utf8.RuneCountInString(base) > maxNotes {
+		return truncate(render(false, 0), maxNotes)
+	}
+	full := render(true, maxNotes)
+	for room := (maxNotes - utf8.RuneCountInString(base)) / len(members); utf8.RuneCountInString(full) > maxNotes; room = room * 3 / 4 {
+		// The indent of each line counts too: shrink until it fits.
+		full = render(true, room)
+	}
+	return full
 }
 
 func assignedTo(chore *chModel.Chore, userID int) bool {
@@ -295,9 +329,13 @@ func taskTitle(name string) string {
 	return truncate(title, 1024)
 }
 
-// taskNotes is generated: what Google cannot show (the time, the official due
-// date when the planned day differs, the event, the source, the actions) and
-// the link back to Donetick. Never the whole description.
+// maxNotes stays under the 8192 characters Google Tasks accepts.
+const maxNotes = 8000
+
+// taskNotes puts the chore's own links first and its description below them.
+// Then comes what Google cannot show (the time, the official due date when the
+// planned day differs, the event, the source, the actions that are not links)
+// and the link back to Donetick. A long description is cut, never the rest.
 func taskNotes(chore *chModel.Chore, in previewInput) string {
 	loc := chore.AllDayLocation(in.UserTimezone)
 	var lines []string
@@ -329,29 +367,97 @@ func taskNotes(chore *chModel.Chore, in previewInput) string {
 	}
 	var actions []string
 	for _, action := range chore.Actions {
-		if label := strings.TrimSpace(action.Label); label != "" {
+		if label := strings.TrimSpace(action.Label); label != "" && action.URL == "" {
 			actions = append(actions, label)
 		}
 	}
 	if len(actions) > 0 {
 		lines = append(lines, "Azioni: "+strings.Join(actions, ", "))
 	}
-	if in.Settings.NotesExcerpt && chore.Description != nil {
-		if excerpt := plainExcerpt(*chore.Description, 200); excerpt != "" {
-			lines = append(lines, excerpt)
+	lines = append(lines, fmt.Sprintf("%s/chores/%d", in.BaseURL, chore.ID))
+	footer := strings.Join(lines, "\n")
+
+	var parts []string
+	if links := originalLinks(chore); len(links) > 0 {
+		parts = append(parts, truncate(strings.Join(links, "\n"), maxNotes/2))
+	}
+	if text := descriptionText(chore, in); text != "" {
+		room := maxNotes - utf8.RuneCountInString(strings.Join(append(parts, "", footer), "\n\n"))
+		if room > 0 {
+			parts = append(parts, truncate(text, room))
 		}
 	}
-	lines = append(lines, fmt.Sprintf("%s/chores/%d", in.BaseURL, chore.ID))
-	return truncate(strings.Join(lines, "\n"), 8000)
+	return truncate(strings.Join(append(parts, footer), "\n\n"), maxNotes)
 }
 
-var tagPattern = regexp.MustCompile(`<[^>]*>`)
+// originalLinks are the links the chore carries outside its description: its
+// link actions, the page of its source and the links taken out of the title.
+// Each address appears once. Links written in the description stay there.
+func originalLinks(chore *chModel.Chore) []string {
+	var links []string
+	seen := map[string]bool{}
+	add := func(label, url string) {
+		label, url = strings.TrimSpace(label), strings.TrimSpace(url)
+		if url == "" || seen[url] {
+			return
+		}
+		seen[url] = true
+		if label != "" {
+			url = label + ": " + url
+		}
+		links = append(links, url)
+	}
+	for _, action := range chore.Actions {
+		add(action.Label, action.URL)
+	}
+	if source := chore.Source(); source != nil && chore.SourceURL != nil {
+		add(sourceLabel(source.System), *chore.SourceURL)
+	}
+	for _, url := range urlPattern.FindAllString(chore.Name, -1) {
+		add("", strings.TrimRight(url, ".,;:)"))
+	}
+	return links
+}
 
-func plainExcerpt(html string, limit int) string {
-	text := tagPattern.ReplaceAllString(strings.NewReplacer("</p>", " ", "<br>", " ", "<br/>", " ").Replace(html), "")
-	text = strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#x27;", "'", "&#39;", "'", "&nbsp;", " ").Replace(text)
-	text = strings.TrimSpace(spacesPattern.ReplaceAllString(urlPattern.ReplaceAllString(text, ""), " "))
-	return truncate(text, limit)
+// descriptionText is the whole description as plain text, when the user wants
+// it on Google.
+func descriptionText(chore *chModel.Chore, in previewInput) string {
+	if !in.Settings.NotesExcerpt || chore.Description == nil {
+		return ""
+	}
+	return plainText(*chore.Description)
+}
+
+var (
+	anchorPattern = regexp.MustCompile(`(?is)<a\b[^>]*?\bhref\s*=\s*["']([^"']*)["'][^>]*>(.*?)</a\s*>`)
+	itemPattern   = regexp.MustCompile(`(?i)<li\b[^>]*>(?:\s*<p\b[^>]*>)?`)
+	breakPattern  = regexp.MustCompile(`(?i)</p>\s*</li\s*>|<br\s*/?>|</(?:p|div|li|h[1-6]|blockquote|pre|tr)\s*>`)
+	// Only real formatting tags: a "<mese>" typed in a plain description is text.
+	tagPattern    = regexp.MustCompile(`(?i)</?(?:p|br|div|span|a|b|strong|i|em|u|s|del|ins|mark|code|pre|blockquote|ul|ol|li|h[1-6]|hr|img|table|thead|tbody|tr|td|th|label|input|sub|sup|font)(?:\s[^>]*)?/?>`)
+	blanksPattern = regexp.MustCompile(`\n{3,}`)
+)
+
+// plainText turns an editor (HTML) or plain description into text, keeping its
+// lines and its links.
+func plainText(description string) string {
+	text := strings.ReplaceAll(description, "\r\n", "\n")
+	text = anchorPattern.ReplaceAllStringFunc(text, func(anchor string) string {
+		match := anchorPattern.FindStringSubmatch(anchor)
+		url, label := match[1], strings.TrimSpace(tagPattern.ReplaceAllString(match[2], ""))
+		if label == "" || label == url {
+			return url
+		}
+		return label + " (" + url + ")"
+	})
+	text = itemPattern.ReplaceAllString(text, "• ")
+	text = breakPattern.ReplaceAllString(text, "\n")
+	text = html.UnescapeString(tagPattern.ReplaceAllString(text, ""))
+	text = strings.ReplaceAll(text, "\u00a0", " ")
+	lines := strings.Split(text, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " \t")
+	}
+	return strings.TrimSpace(blanksPattern.ReplaceAllString(strings.Join(lines, "\n"), "\n\n"))
 }
 
 func truncate(value string, limit int) string {
