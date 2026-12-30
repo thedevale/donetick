@@ -21,6 +21,7 @@ func TestCacheHeaders(t *testing.T) {
 	}{
 		{"/", "no-cache, no-store, must-revalidate", http.StatusOK},
 		{"/home", "no-cache, no-store, must-revalidate", http.StatusOK},
+		{"/api/update-app", "no-cache, no-store, must-revalidate", http.StatusOK},
 		{"/assets/of-another-version.js", "no-cache, no-store, must-revalidate", http.StatusNotFound},
 	} {
 		w := httptest.NewRecorder()

@@ -28,6 +28,8 @@ func Routes(router *gin.Engine, h *Handler) {
 	// TODO: figure out better way to improve it. main issue i run into is failing over to index.html when file does not exist
 
 	if h.ServeFrontend {
+		router.GET("/service-worker", serviceWorker)
+		router.GET("/api/update-app", updateApp)
 		// if file exists in dist folder, serve it
 		router.Use(staticMiddleware("dist"))
 		// if file does not exist in dist folder fallback to index.html
@@ -52,6 +54,37 @@ func neverCache(c *gin.Context) {
 	c.Header("CDN-Cache-Control", "no-store")
 	c.Header("Cloudflare-CDN-Cache-Control", "no-store")
 }
+
+// fork alexdev: sw.js under an address without extension, which CDNs do not
+// cache. /sw.js stays for the pages still on an older version.
+func serviceWorker(c *gin.Context) {
+	script, err := embeddedFiles.ReadFile("dist/sw.js")
+	if err != nil {
+		c.String(http.StatusNotFound, "not found")
+		return
+	}
+	neverCache(c)
+	c.Data(http.StatusOK, "text/javascript; charset=utf-8", script)
+}
+
+// fork alexdev: a way out for a browser held on an older version by its service
+// worker, which never handles addresses under /api/. Removes the workers and
+// the files they saved, nothing else: the sign-in stays.
+func updateApp(c *gin.Context) {
+	neverCache(c)
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(updateAppPage))
+}
+
+const updateAppPage = `<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Donetick</title><p>Donetick…</p>
+<script>(async () => {
+  try {
+    const workers = await navigator.serviceWorker?.getRegistrations() ?? []
+    await Promise.all(workers.map(worker => worker.unregister()))
+    if (window.caches) await Promise.all((await caches.keys()).map(key => caches.delete(key)))
+  } finally {
+    location.replace('/')
+  }
+})()</script>`
 
 func staticMiddleware(root string) gin.HandlerFunc {
 	fileServer := http.FileServer(getFileSystem(root))

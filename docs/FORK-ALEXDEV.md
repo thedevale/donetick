@@ -164,6 +164,9 @@ e non inviano nulla: il messaggio parte solo quando lo invia l'utente.
 - **Aggiornamenti** (`src/hooks/useAutoAppUpdate.js`): la versione nuova parte da sola quando
   nessuna scheda sta scrivendo, salvando o ha una finestra aperta. `index.html`, `sw.js` e
   manifest escono con `no-store` anche per Cloudflare; un file `/assets/` che manca dà 404.
+  Il service worker si registra come `/service-worker`, senza estensione: Cloudflare tiene in
+  cache per estensione e un `/sw.js` vecchio riporterebbe alla versione prima. Un browser
+  rimasto indietro si sblocca aprendo `/api/update-app` (l'accesso resta).
 - Nessuna migrazione: per tornare indietro basta il tag precedente. Le etichette restano come
   etichette normali; la condizione `workType` dei filtri salvati viene ignorata.
 
