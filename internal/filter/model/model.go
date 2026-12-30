@@ -79,7 +79,7 @@ var noValueOperators = map[ConditionOperator]bool{
 
 // FilterCondition represents a single condition in a filter
 type FilterCondition struct {
-	Type     string      `json:"type" binding:"required,oneof=assignee createdBy priority status dueDate plannedDate label project points"`
+	Type     string      `json:"type" binding:"required,oneof=assignee createdBy priority status dueDate plannedDate label project points workType"` // workType: fork alexdev
 	Operator string      `json:"operator" binding:"required"`
 	Value    interface{} `json:"value"`
 }

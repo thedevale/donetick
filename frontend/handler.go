@@ -37,6 +37,22 @@ func Routes(router *gin.Engine, h *Handler) {
 
 }
 
+// fork alexdev: these files say which version the browser loads. A copy kept by
+// the browser or by a CDN would leave people on the previous one.
+func decidesVersion(path string) bool {
+	switch path {
+	case "/", "/index.html", "/sw.js", "/registerSW.js", "/manifest.webmanifest":
+		return true
+	}
+	return false
+}
+
+func neverCache(c *gin.Context) {
+	c.Header("Cache-Control", "no-cache, no-store, must-revalidate")
+	c.Header("CDN-Cache-Control", "no-store")
+	c.Header("Cloudflare-CDN-Cache-Control", "no-store")
+}
+
 func staticMiddleware(root string) gin.HandlerFunc {
 	fileServer := http.FileServer(getFileSystem(root))
 
@@ -51,6 +67,8 @@ func staticMiddleware(root string) gin.HandlerFunc {
 		// cached so that updates are picked up immediately.
 		if strings.HasPrefix(c.Request.URL.Path, "/assets/") {
 			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		} else if decidesVersion(c.Request.URL.Path) {
+			neverCache(c)
 		}
 		fileServer.ServeHTTP(c.Writer, c.Request)
 
@@ -61,6 +79,13 @@ func staticMiddlewareNoRoute(root string) gin.HandlerFunc {
 
 	// always serve index.html for any route does not match:
 	return func(c *gin.Context) {
+		// fork alexdev: a file of another version is missing, not a page. Answering
+		// with index.html would let a CDN keep HTML under the name of a script.
+		neverCache(c)
+		if strings.HasPrefix(c.Request.URL.Path, "/assets/") {
+			c.String(http.StatusNotFound, "not found")
+			return
+		}
 		// Rewrite all requests to serve index.html
 		c.Request.URL.Path = "/"
 		fileServer.ServeHTTP(c.Writer, c.Request)

@@ -146,3 +146,16 @@ ai_launch:
   #   repository: "owner/name"
   #   folder: ""
   #   claude_project_id: ""
+  # With more than one repository the button asks which one to use:
+  #   repositories: ["owner/site", "owner/app"]
+  #
+  # Kind of work of a task: chat, code or manual. The chosen one is a label; the
+  # rules only suggest one for the tasks without a choice, and the first rule
+  # that matches wins. Inside a rule, every list given must match.
+  # work_type_labels: { chat: "Da chattare", code: "Da programmare", manual: "A mano" }
+  # work_type_rules:
+  #   - type: code
+  #     project_ids: [2]
+  #     words: ["bug", "deploy"]
+  #   - type: manual
+  #     sources: ["calendar"]

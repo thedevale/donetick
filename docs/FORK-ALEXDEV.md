@@ -145,6 +145,28 @@ e non inviano nulla: il messaggio parte solo quando lo invia l'utente.
   escluso). Impostazioni → Layout → Vista predefinita permette di partire da "Da fare adesso".
 - Nessuna migrazione del database: per tornare indietro basta il tag precedente.
 
+## Cosa cambia: tipi di lavoro, Panoramica e aggiornamenti da soli
+
+- **Tipi**: "Da chattare", "Da programmare", "A mano". Quello scelto è un'etichetta normale
+  dell'attività, creata alla prima scelta; ce n'è una sola per volta. Si cambia da
+  `PUT /api/v1/ai-launch/chores/:id/type` con `{"type":"chat|code|manual|"}` (vuoto: nessuna
+  scelta), che tocca solo quell'etichetta: le altre, le date e il giorno di modifica restano.
+- **Proposta**: senza una scelta valgono le regole `ai_launch.work_type_rules` (fonte,
+  progetto, inizio di parola nel titolo; vince la prima). È calcolata nella pagina, mai
+  salvata, e si vede tratteggiata. Le regole su progetti di altri cerchi non escono dal server.
+- **Tasto Claude**: "Da programmare" apre Claude Code anche se il progetto non è segnato
+  `code`, "Da chattare" apre sempre la chat, "A mano" lascia i tasti in secondo piano. Con più
+  `repositories` si sceglie prima quale; un repository non configurato non viene mai indovinato.
+- **Filtri**: condizione `workType` (`chat`, `code`, `manual`, `none`), combinabile e salvabile
+  come le altre. Un filtro salvato dalla barra si può appuntare in Panoramica.
+- **Panoramica**: tre viste, tipi col conteggio, "Da fare adesso" (o ciò che arriva dopo).
+  "In breve", "Scadute" e "Prossime" partono spente: si riaccendono dalle impostazioni.
+- **Aggiornamenti** (`src/hooks/useAutoAppUpdate.js`): la versione nuova parte da sola quando
+  nessuna scheda sta scrivendo, salvando o ha una finestra aperta. `index.html`, `sw.js` e
+  manifest escono con `no-store` anche per Cloudflare; un file `/assets/` che manca dà 404.
+- Nessuna migrazione: per tornare indietro basta il tag precedente. Le etichette restano come
+  etichette normali; la condizione `workType` dei filtri salvati viene ignorata.
+
 ## Cosa cambia: metadati strutturati delle chore
 
 Campi opzionali, solo informativi: non cambiano completamento, ricorrenze, scadenza

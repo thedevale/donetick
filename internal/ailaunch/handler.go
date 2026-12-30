@@ -16,26 +16,30 @@ import (
 )
 
 type Project struct {
-	ProjectID       int    `json:"projectId"`
-	Code            bool   `json:"code"`
-	Repository      string `json:"repository,omitempty"`
-	Folder          string `json:"folder,omitempty"`
-	ClaudeProjectID string `json:"claudeProjectId,omitempty"`
+	ProjectID       int      `json:"projectId"`
+	Code            bool     `json:"code"`
+	Repository      string   `json:"repository,omitempty"`
+	Repositories    []string `json:"repositories,omitempty"`
+	Folder          string   `json:"folder,omitempty"`
+	ClaudeProjectID string   `json:"claudeProjectId,omitempty"`
 }
 
 type Settings struct {
-	ClaudeProjectLinks bool      `json:"claudeProjectLinks"`
-	PreferBrowser      bool      `json:"preferBrowser"`
-	Projects           []Project `json:"projects"`
+	ClaudeProjectLinks bool           `json:"claudeProjectLinks"`
+	PreferBrowser      bool           `json:"preferBrowser"`
+	Projects           []Project      `json:"projects"`
+	WorkTypes          []WorkType     `json:"workTypes"`
+	WorkTypeRules      []WorkTypeRule `json:"workTypeRules"`
 }
 
 type Handler struct {
-	cfg config.AILaunchConfig
-	db  *gorm.DB
+	cfg   config.AILaunchConfig
+	db    *gorm.DB
+	store *WorkTypeStore
 }
 
-func NewHandler(cfg *config.Config, db *gorm.DB) *Handler {
-	return &Handler{cfg: cfg.AILaunch, db: db}
+func NewHandler(cfg *config.Config, db *gorm.DB, store *WorkTypeStore) *Handler {
+	return &Handler{cfg: cfg.AILaunch, db: db, store: store}
 }
 
 // GetSettings returns the general switches and the projects of the user's circle.
@@ -49,6 +53,9 @@ func (h *Handler) GetSettings(c *gin.Context) {
 	for _, project := range h.cfg.Projects {
 		ids = append(ids, project.ProjectID)
 	}
+	for _, rule := range h.cfg.WorkTypeRules {
+		ids = append(ids, rule.ProjectIDs...)
+	}
 	var visible []int
 	if len(ids) > 0 {
 		if err := h.db.WithContext(c).Table("projects").Where("circle_id = ? AND id IN ?", user.CircleID, ids).Pluck("id", &visible).Error; err != nil {
@@ -61,7 +68,13 @@ func (h *Handler) GetSettings(c *gin.Context) {
 	for _, id := range visible {
 		allowed[id] = true
 	}
-	res := Settings{ClaudeProjectLinks: h.cfg.ClaudeProjectLinks, PreferBrowser: h.cfg.PreferBrowser, Projects: []Project{}}
+	labels, err := h.store.labels.GetUserLabels(c, user.ID, user.CircleID)
+	if err != nil {
+		logging.FromContext(c).Errorw("ailaunch: failed to read the labels", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read the labels"})
+		return
+	}
+	res := Settings{WorkTypes: h.types(labels), WorkTypeRules: h.rules(allowed), ClaudeProjectLinks: h.cfg.ClaudeProjectLinks, PreferBrowser: h.cfg.PreferBrowser, Projects: []Project{}}
 	for _, project := range h.cfg.Projects {
 		if allowed[project.ProjectID] {
 			res.Projects = append(res.Projects, Project(project))
@@ -74,4 +87,5 @@ func Routes(router *gin.Engine, h *Handler, multiAuthMiddleware *auth.MultiAuthM
 	routes := router.Group("api/v1/ai-launch")
 	routes.Use(multiAuthMiddleware.MiddlewareFunc(), utils.RateLimitMiddleware(limiter))
 	routes.GET("", h.GetSettings)
+	routes.PUT("/chores/:id/type", h.SetWorkType)
 }

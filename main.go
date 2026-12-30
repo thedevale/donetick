@@ -230,6 +230,7 @@ func main() {
 
 		// fork alexdev: Google Tasks
 		fx.Provide(gtasks.NewHandler),
+		fx.Provide(ailaunch.NewWorkTypeStore),
 		fx.Provide(ailaunch.NewHandler),
 
 		// fx.Invoke(RunApp),

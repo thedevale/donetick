@@ -242,6 +242,21 @@ type AILaunchConfig struct {
 	// PreferBrowser skips the desktop app and always opens claude.ai.
 	PreferBrowser bool              `mapstructure:"prefer_browser" yaml:"prefer_browser"`
 	Projects      []AILaunchProject `mapstructure:"projects" yaml:"projects"`
+	// WorkTypeLabels renames the labels of the three kinds of work: chat, code
+	// and manual.
+	WorkTypeLabels map[string]string `mapstructure:"work_type_labels" yaml:"work_type_labels"`
+	// WorkTypeRules suggests the kind of a task nobody has chosen one for. The
+	// first rule that matches wins.
+	WorkTypeRules []WorkTypeRule `mapstructure:"work_type_rules" yaml:"work_type_rules"`
+}
+
+// WorkTypeRule matches a task when every list that is not empty has a match.
+type WorkTypeRule struct {
+	Type       string   `mapstructure:"type" yaml:"type"`
+	Sources    []string `mapstructure:"sources" yaml:"sources"`
+	ProjectIDs []int    `mapstructure:"project_ids" yaml:"project_ids"`
+	// Words are looked for in the title, from the start of a word.
+	Words []string `mapstructure:"words" yaml:"words"`
 }
 
 type AILaunchProject struct {
@@ -250,6 +265,8 @@ type AILaunchProject struct {
 	Code bool `mapstructure:"code" yaml:"code"`
 	// Repository is the GitHub "owner/name" for sessions opened on the web.
 	Repository string `mapstructure:"repository" yaml:"repository"`
+	// Repositories, when there is more than one to choose from.
+	Repositories []string `mapstructure:"repositories" yaml:"repositories"`
 	// Folder is the absolute path on the PC, for the desktop app.
 	Folder string `mapstructure:"folder" yaml:"folder"`
 	// ClaudeProjectID is used only with claude_project_links.
