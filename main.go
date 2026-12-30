@@ -12,6 +12,7 @@ import (
 	docs "donetick.com/core/docs"
 	"donetick.com/core/external/payment"
 	"donetick.com/core/frontend"
+	"donetick.com/core/internal/ailaunch"
 	auth "donetick.com/core/internal/auth"
 	"donetick.com/core/internal/auth/apple"
 	"donetick.com/core/internal/bridge"
@@ -229,6 +230,7 @@ func main() {
 
 		// fork alexdev: Google Tasks
 		fx.Provide(gtasks.NewHandler),
+		fx.Provide(ailaunch.NewHandler),
 
 		// fx.Invoke(RunApp),
 		fx.Invoke(
@@ -247,6 +249,7 @@ func main() {
 			filter.Routes,
 			mcp.Routes,
 			gtasks.Routes,
+			ailaunch.Routes,
 			gtasks.StartWorker,
 
 			storage.Routes,

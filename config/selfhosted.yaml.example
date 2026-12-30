@@ -134,3 +134,15 @@ google_tasks:
   enabled: false
   allowed_user_ids: []
   client_id: ""
+
+# fork alexdev: Claude and ChatGPT buttons (docs/FORK-ALEXDEV.md). Projects not
+# listed open a chat; "code: true" opens a Claude Code session.
+ai_launch:
+  claude_project_links: false # claude.ai/new?project=..., not documented
+  prefer_browser: false
+  projects: []
+  # - project_id: 2
+  #   code: true
+  #   repository: "owner/name"
+  #   folder: ""
+  #   claude_project_id: ""

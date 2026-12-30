@@ -272,6 +272,13 @@ func TestCreateChoreFirstDueDate(t *testing.T) {
 
 func newEditChoreTestRouter(t *testing.T) (*gin.Engine, *gorm.DB) {
 	t.Helper()
+	router, _, db := newEditChoreTestHandler(t)
+	return router, db
+}
+
+// fork alexdev: also gives the handler, to test other routes on the same data.
+func newEditChoreTestHandler(t *testing.T) (*gin.Engine, *Handler, *gorm.DB) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	// A file rather than ":memory:": editing opens a transaction while other
@@ -306,7 +313,7 @@ func newEditChoreTestRouter(t *testing.T) (*gin.Engine, *gorm.DB) {
 	})
 	router.PUT("/chores", h.EditChore)
 	router.GET("/chores/:id", h.GetChore)
-	return router, db
+	return router, h, db
 }
 
 // Clients that don't send labelsV2 (for example older apps or API scripts) must

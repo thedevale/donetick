@@ -110,6 +110,41 @@ da `completionActions`, che agisce sulle Things al completamento.
   copiano link o prompt. Un prompt troppo lungo per l'indirizzo viene copiato invece che aperto.
 - Editor: sezione "Azioni rapide" con tipo, etichetta, indirizzo o prompt, principale, ordine.
 
+## Cosa cambia: tasti Claude e ChatGPT, "In corso" e viste di lavoro
+
+Ogni attività ha i tasti **Claude** e **ChatGPT**, nel dettaglio e in tutte le liste. Aprono
+una conversazione col prompt già scritto e segnano l'attività "In corso". Non la completano
+e non inviano nulla: il messaggio parte solo quando lo invia l'utente.
+
+- **Prompt** (`src/utils/AiLaunch.js`): titolo, progetto, scadenza o giorno pianificato, ID,
+  link e descrizione; in fondo chiede conferma prima di ogni operazione esterna o
+  completamento. Se tra le azioni rapide c'è un prompt `chatgpt` scritto a mano, usano quello.
+- **Dove si apre Claude**: Claude Code per i progetti segnati `code`, chat per gli altri.
+
+  | Caso | Link |
+  |---|---|
+  | Chat, computer | `claude://claude.ai/new?q=…` (app), con "Apri nel browser" se non parte |
+  | Chat, telefono o `prefer_browser` | `https://claude.ai/new?q=…` (non documentato: il prompt viene anche copiato) |
+  | Code | `https://claude.ai/code?prompt=…&repositories=…` |
+  | Code con `folder`, computer | `claude://code/new?q=…&folder=…` (app) |
+
+- Testo troppo lungo per il link: viene copiato, e un avviso che resta visibile dà il tasto
+  per aprire Claude o ChatGPT. Tasto destro o pressione lunga copiano il prompt.
+- **Configurazione** in `selfhosted.yaml`, blocco facoltativo `ai_launch` (esempio in
+  `config/selfhosted.yaml.example`); senza, tutto si apre in chat. La pagina lo legge da
+  `GET /api/v1/ai-launch`, che dà solo i progetti del cerchio di chi chiede.
+  `claude_project_links` apre il progetto di Claude con `?project=`: non documentato, spento.
+- **Annulla**: `DELETE /api/v1/chores/:id/start` riporta a "da fare" e toglie solo la sessione
+  di tempo ancora aperta e la sua riga di cronologia. Scadenza, ripetizione, sessioni finite e
+  Google Tasks non cambiano.
+- **Timer**: il server apre comunque una sessione di tempo sotto "In corso". L'orologio è
+  nascosto, dispositivo per dispositivo, finché non si preme "Mostra timer"; da nascosto il
+  tasto rapido resta "Completa" invece di diventare "Pausa".
+- **Viste** (`src/utils/TaskViews.js`), aggiunte a quelle esistenti: "Da fare adesso" (scadute,
+  di oggi o priorità 1, non in corso), "In corso", "In arrivo" (prossimi 7 giorni, oggi
+  escluso). Impostazioni → Layout → Vista predefinita permette di partire da "Da fare adesso".
+- Nessuna migrazione del database: per tornare indietro basta il tag precedente.
+
 ## Cosa cambia: metadati strutturati delle chore
 
 Campi opzionali, solo informativi: non cambiano completamento, ricorrenze, scadenza

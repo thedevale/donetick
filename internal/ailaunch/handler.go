@@ -1,0 +1,77 @@
+// Package ailaunch gives the web app the settings of the Claude and ChatGPT
+// buttons (fork alexdev). It needs a login: repository names and local folders
+// do not belong in the public /resource answer.
+package ailaunch
+
+import (
+	"net/http"
+
+	"donetick.com/core/config"
+	"donetick.com/core/internal/auth"
+	"donetick.com/core/internal/utils"
+	"donetick.com/core/logging"
+	"github.com/gin-gonic/gin"
+	"github.com/ulule/limiter/v3"
+	"gorm.io/gorm"
+)
+
+type Project struct {
+	ProjectID       int    `json:"projectId"`
+	Code            bool   `json:"code"`
+	Repository      string `json:"repository,omitempty"`
+	Folder          string `json:"folder,omitempty"`
+	ClaudeProjectID string `json:"claudeProjectId,omitempty"`
+}
+
+type Settings struct {
+	ClaudeProjectLinks bool      `json:"claudeProjectLinks"`
+	PreferBrowser      bool      `json:"preferBrowser"`
+	Projects           []Project `json:"projects"`
+}
+
+type Handler struct {
+	cfg config.AILaunchConfig
+	db  *gorm.DB
+}
+
+func NewHandler(cfg *config.Config, db *gorm.DB) *Handler {
+	return &Handler{cfg: cfg.AILaunch, db: db}
+}
+
+// GetSettings returns the general switches and the projects of the user's circle.
+func (h *Handler) GetSettings(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication failed"})
+		return
+	}
+	ids := make([]int, 0, len(h.cfg.Projects))
+	for _, project := range h.cfg.Projects {
+		ids = append(ids, project.ProjectID)
+	}
+	var visible []int
+	if len(ids) > 0 {
+		if err := h.db.WithContext(c).Table("projects").Where("circle_id = ? AND id IN ?", user.CircleID, ids).Pluck("id", &visible).Error; err != nil {
+			logging.FromContext(c).Errorw("ailaunch: failed to read the projects", "error", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read the projects"})
+			return
+		}
+	}
+	allowed := make(map[int]bool, len(visible))
+	for _, id := range visible {
+		allowed[id] = true
+	}
+	res := Settings{ClaudeProjectLinks: h.cfg.ClaudeProjectLinks, PreferBrowser: h.cfg.PreferBrowser, Projects: []Project{}}
+	for _, project := range h.cfg.Projects {
+		if allowed[project.ProjectID] {
+			res.Projects = append(res.Projects, Project(project))
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"res": res})
+}
+
+func Routes(router *gin.Engine, h *Handler, multiAuthMiddleware *auth.MultiAuthMiddleware, limiter *limiter.Limiter) {
+	routes := router.Group("api/v1/ai-launch")
+	routes.Use(multiAuthMiddleware.MiddlewareFunc(), utils.RateLimitMiddleware(limiter))
+	routes.GET("", h.GetSettings)
+}

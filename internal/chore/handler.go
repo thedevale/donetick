@@ -5095,6 +5095,7 @@ func Routes(router *gin.Engine, h *Handler, multiAuthMiddleware *auth.MultiAuthM
 		choresRoutes.POST("/:id/do", h.CompleteChore)
 		choresRoutes.POST("/:id/skip", h.SkipChore)
 		choresRoutes.PUT("/:id/start", h.StartChore)
+		choresRoutes.DELETE("/:id/start", h.CancelStart) // fork alexdev
 		choresRoutes.PUT("/:id/pause", h.PauseChore)
 		choresRoutes.GET("/:id/timer", h.GetChoreTimeSessions)
 		choresRoutes.PUT("/:id/timer/reset", h.ResetChoreTimer)

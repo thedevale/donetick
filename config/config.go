@@ -48,6 +48,7 @@ type Config struct {
 	Bridge                 BridgeConfig        `mapstructure:"bridge" yaml:"bridge"`
 	MCP                    MCPConfig           `mapstructure:"mcp" yaml:"mcp"`
 	GoogleTasks            GoogleTasksConfig   `mapstructure:"google_tasks" yaml:"google_tasks"` // fork alexdev
+	AILaunch               AILaunchConfig      `mapstructure:"ai_launch" yaml:"ai_launch"`       // fork alexdev
 	FeatureLimits          FeatureLimitsConfig `mapstructure:"feature_limits" yaml:"feature_limits"`
 	Storage                StorageConfig       `mapstructure:"storage" yaml:"storage"`
 	SingleCircleInstance   bool                `mapstructure:"single_circle_instance" yaml:"single_circle_instance"`
@@ -230,6 +231,29 @@ type GoogleTasksConfig struct {
 	EncryptionKey string `json:"-" mapstructure:"encryption_key" yaml:"encryption_key"`
 	// RedirectURL defaults to <server.public_host>/api/v1/integrations/google-tasks/callback.
 	RedirectURL string `mapstructure:"redirect_url" yaml:"redirect_url"`
+}
+
+// AILaunchConfig tells the Claude and ChatGPT buttons of the tasks where each
+// project works (fork alexdev). Projects not listed open a chat. No secrets here.
+type AILaunchConfig struct {
+	// ClaudeProjectLinks opens the chat inside the Claude project of the task
+	// (claude.ai/new?project=...): not a documented address, so off by default.
+	ClaudeProjectLinks bool `mapstructure:"claude_project_links" yaml:"claude_project_links"`
+	// PreferBrowser skips the desktop app and always opens claude.ai.
+	PreferBrowser bool              `mapstructure:"prefer_browser" yaml:"prefer_browser"`
+	Projects      []AILaunchProject `mapstructure:"projects" yaml:"projects"`
+}
+
+type AILaunchProject struct {
+	ProjectID int `mapstructure:"project_id" yaml:"project_id"`
+	// Code opens a Claude Code session instead of a chat.
+	Code bool `mapstructure:"code" yaml:"code"`
+	// Repository is the GitHub "owner/name" for sessions opened on the web.
+	Repository string `mapstructure:"repository" yaml:"repository"`
+	// Folder is the absolute path on the PC, for the desktop app.
+	Folder string `mapstructure:"folder" yaml:"folder"`
+	// ClaudeProjectID is used only with claude_project_links.
+	ClaudeProjectID string `mapstructure:"claude_project_id" yaml:"claude_project_id"`
 }
 
 type MCPConfig struct {

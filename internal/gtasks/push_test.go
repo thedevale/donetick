@@ -270,6 +270,21 @@ func TestReconcile(t *testing.T) {
 		require.Empty(t, f.api.calls, "nothing changed: no call to Google at all")
 	})
 
+	t.Run("starting a chore, or cancelling the start, writes nothing to Google", func(t *testing.T) {
+		f := newPushFixture(t)
+		c := f.add(1, "Montare", "2026-12-20", func(c *chModel.Chore) { c.FrequencyType = chModel.FrequencyTypeWeekly })
+		f.round(t)
+		c.Status = chModel.ChoreStatusInProgress
+		started := &chModel.ChoreHistory{ChoreID: 1, CompletedBy: 1, Status: chModel.ChoreHistoryStatusStarted, DueDate: c.NextDueDate}
+		require.NoError(t, f.db.Create(started).Error)
+		require.False(t, f.round(t).wrote())
+		require.Empty(t, f.api.calls)
+		c.Status = chModel.ChoreStatusNoStatus
+		require.NoError(t, f.db.Delete(started).Error)
+		require.False(t, f.round(t).wrote())
+		require.Empty(t, f.api.calls)
+	})
+
 	t.Run("an edit patches the same task; the planned day moves it without touching the deadline", func(t *testing.T) {
 		f := newPushFixture(t)
 		c := f.add(1, "Montare", "2026-12-20", nil)
