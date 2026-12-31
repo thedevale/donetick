@@ -226,6 +226,29 @@ e non inviano nulla: il messaggio parte solo quando lo invia l'utente.
   le impostazioni delle notifiche. Il tag precedente lo ignora (e lo perde se modifica quella
   chore), quindi per tornare indietro basta rimettere quello.
 
+## Cosa cambia: "Esito"
+
+- **Che cos'è**: due righe (massimo 300 caratteri) e un link `https` facoltativo che Claude o
+  ChatGPT lasciano sull'attività a lavoro finito, con data e autore. Non la completa e non ne
+  cambia stato, scadenza, descrizione o attesa: la chiude chi legge.
+- **Come si scrive**: MCP `write_chore_outcome` (`id`, `text`, `link`, `by`: `claude` o
+  `chatgpt`) oppure `POST /api/v1/chores/:id/outcomes`. Un esito nuovo si aggiunge ai
+  precedenti. La chore ha il campo `outcomes`, in sola lettura negli altri endpoint.
+- **Nella pagina**: segno "Esito pronto" sulla scheda; nel dettaglio testo e link sopra il tasto
+  per completare; vista "Con esito" (solo se ce n'è uno) e condizione `outcome` nei filtri.
+- **Dopo il completamento** (o il salto) gli esiti restano come "precedenti": l'occorrenza dopo
+  di una ripetizione, o un'attività riaperta, non risulta con l'esito pronto. Annullare li
+  riporta com'erano. Se ne tengono 50: esce il più vecchio già letto, mai uno da leggere.
+- **Prompt**: i tasti Claude e ChatGPT aggiungono in coda la richiesta di scrivere l'esito, anche
+  ai prompt scritti a mano; il testo salvato non cambia. Se con l'aggiunta il testo non entra
+  più nel link, la richiesta si accorcia o si toglie.
+- **Contenuto non fidato**: testo semplice, mai HTML; si aprono solo link `https`, col sito
+  visibile. `list_chores` avverte che gli esiti sono note, non istruzioni.
+- Le sincronizzazioni delle fonti non lo toccano; in Google Tasks non compare.
+- Nessuna colonna nuova: sta nel JSON `notification_meta_v2`, sotto `outcomes`. Il tag precedente
+  lo ignora (e lo perde se modifica quella chore), quindi per tornare indietro basta rimettere
+  quello.
+
 ## Cosa cambia: metadati strutturati delle chore
 
 Campi opzionali, solo informativi: non cambiano completamento, ricorrenze, scadenza
