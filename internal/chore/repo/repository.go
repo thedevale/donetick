@@ -266,8 +266,9 @@ func (r *ChoreRepository) updateChoreVisibility(ctx context.Context, chore *chMo
 			chore.BoardPosition = 0
 		}
 
-		// fork alexdev: an edit, or a source writing its chore again, never ends a wait.
-		chore.NotificationMetadataV2 = chore.NotificationMetadataV2.WithWaiting(previousChore.Waiting())
+		// fork alexdev: an edit, or a source writing its chore again, never ends a
+		// wait or loses an outcome.
+		chore.NotificationMetadataV2 = chore.NotificationMetadataV2.WithWaiting(previousChore.Waiting()).WithOutcomes(previousChore.Outcomes())
 
 		var previousAssignees []chModel.ChoreAssignees
 		if err := lockedQuery().Where("chore_id = ?", chore.ID).Find(&previousAssignees).Error; err != nil {
@@ -1834,6 +1835,11 @@ func (r *ChoreRepository) UndoChoreAction(c context.Context, choreID int, histor
 		}
 		choreUpdates["is_active"] = true
 		selectFields = append(selectFields, "next_due_date", "is_active")
+		if reopened, err := reopenOutcomes(tx, choreID, historyToUndo.SyncVersion, choreUpdates); err != nil { // fork alexdev
+			return err
+		} else if reopened {
+			selectFields = append(selectFields, "notification_meta_v2")
+		}
 
 		// Update the chore with explicit field selection to handle nil values
 		if err := tx.Model(&chModel.Chore{}).Where("id = ?", choreID).Select(selectFields).Updates(choreUpdates).Error; err != nil {

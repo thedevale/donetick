@@ -68,6 +68,9 @@ func startPlan(tx *gorm.DB, choreID int) (*chModel.TimeSession, error) {
 // dropStartPlan keeps the day of a finished start, and a wait, from staying on
 // the next occurrence of a recurring chore. To be called while the session is open.
 func dropStartPlan(tx *gorm.DB, choreID int, updates map[string]interface{}) error {
+	if err := closeOutcomes(tx, choreID, updates); err != nil {
+		return err
+	}
 	if active, ok := updates["is_active"].(bool); ok && !active {
 		return nil
 	}

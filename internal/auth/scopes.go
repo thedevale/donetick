@@ -99,7 +99,7 @@ func requiredTokenScope(method, route string) string {
 	case "POST /eapi/v1/chore", "PUT /eapi/v1/chore/:id", "POST /api/v1/chores/", "POST /api/v1/chores/bulk", "PUT /api/v1/chores/", "PUT /api/v1/chores/:id/priority", "PUT /api/v1/chores/:id/assignee", "PUT /api/v1/chores/:id/dueDate", "PUT /api/v1/chores/:id/archive", "PUT /api/v1/chores/:id/unarchive", "POST /api/v1/chores/metadata-backfill",
 		"POST /api/v1/chore-groups", "PUT /api/v1/chore-groups/:id", "POST /api/v1/chore-groups/assign", "DELETE /api/v1/chore-groups/:id":
 		return "chores:write"
-	case "POST /eapi/v1/chore/:id/complete", "POST /api/v1/chores/:id/do", "POST /api/v1/chores/:id/skip", "PUT /api/v1/chores/:id/start", "PUT /api/v1/chores/:id/pause", "PUT /api/v1/chores/:id/waiting", "DELETE /api/v1/chores/:id/waiting", "PUT /api/v1/chores/:id/timer/reset", "PUT /api/v1/chores/:id/subtask":
+	case "POST /eapi/v1/chore/:id/complete", "POST /api/v1/chores/:id/do", "POST /api/v1/chores/:id/skip", "PUT /api/v1/chores/:id/start", "PUT /api/v1/chores/:id/pause", "PUT /api/v1/chores/:id/waiting", "DELETE /api/v1/chores/:id/waiting", "POST /api/v1/chores/:id/outcomes", "PUT /api/v1/chores/:id/timer/reset", "PUT /api/v1/chores/:id/subtask":
 		return "chores:execute"
 	case "DELETE /eapi/v1/chore/:id", "DELETE /api/v1/chores/:id":
 		return "chores:delete"

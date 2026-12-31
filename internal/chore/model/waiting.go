@@ -138,20 +138,21 @@ func (n *NotificationMetadata) WithWaiting(w *Waiting) *NotificationMetadata {
 
 func (n *NotificationMetadata) isEmpty() bool {
 	return !n.DueDate && !n.Completion && !n.Nagging && !n.PreDue && !n.CircleGroup &&
-		n.CircleGroupID == nil && len(n.Templates) == 0
+		n.CircleGroupID == nil && len(n.Templates) == 0 && len(n.Outcomes) == 0
 }
 
 // storedNotificationMetadata is the JSON of the column: the settings and, next
-// to them, the wait the API never shows or accepts there.
+// to them, the wait and the outcomes the API never shows or accepts there.
 type storedNotificationMetadata struct {
 	*notificationSettings
-	Waiting *Waiting `json:"waiting,omitempty"`
+	Waiting  *Waiting  `json:"waiting,omitempty"`
+	Outcomes []Outcome `json:"outcomes,omitempty"`
 }
 
 type notificationSettings NotificationMetadata
 
 func (n NotificationMetadata) store() ([]byte, error) {
-	return json.Marshal(storedNotificationMetadata{(*notificationSettings)(&n), n.Waiting})
+	return json.Marshal(storedNotificationMetadata{(*notificationSettings)(&n), n.Waiting, n.Outcomes})
 }
 
 func (n *NotificationMetadata) load(data []byte) error {
@@ -159,6 +160,6 @@ func (n *NotificationMetadata) load(data []byte) error {
 	if err := json.Unmarshal(data, &stored); err != nil {
 		return err
 	}
-	n.Waiting = stored.Waiting
+	n.Waiting, n.Outcomes = stored.Waiting, stored.Outcomes
 	return nil
 }

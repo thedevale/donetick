@@ -62,12 +62,25 @@ func (r *ChoreRepository) SetWaiting(c context.Context, chore *chModel.Chore, wa
 // dropWaiting ends the wait of a chore together with other updates: it was
 // started, or this occurrence is done and the next one has nothing to wait for.
 func dropWaiting(tx *gorm.DB, choreID int, updates map[string]interface{}) error {
-	var chore chModel.Chore
-	if err := tx.Select("id", "notification_meta_v2").Where("id = ?", choreID).First(&chore).Error; err != nil {
+	chore, err := withStoredSettings(tx, choreID, updates)
+	if err != nil {
 		return err
 	}
 	if chore.Waiting() != nil {
 		updates["notification_meta_v2"] = chore.NotificationMetadataV2.WithWaiting(nil)
 	}
 	return nil
+}
+
+// withStoredSettings reads what notification_meta_v2 holds, as the updates
+// prepared so far would leave it.
+func withStoredSettings(tx *gorm.DB, choreID int, updates map[string]interface{}) (*chModel.Chore, error) {
+	var chore chModel.Chore
+	if err := tx.Select("id", "notification_meta_v2").Where("id = ?", choreID).First(&chore).Error; err != nil {
+		return nil, err
+	}
+	if settings, ok := updates["notification_meta_v2"].(*chModel.NotificationMetadata); ok {
+		chore.NotificationMetadataV2 = settings
+	}
+	return &chore, nil
 }

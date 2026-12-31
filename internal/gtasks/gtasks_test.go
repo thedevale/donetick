@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -601,5 +602,19 @@ func TestWaitingOnGoogle(t *testing.T) {
 	}
 	if out := buildPreview(previewInput{Chores: []*chModel.Chore{chore}, UserID: 1, UserTimezone: "Europe/Rome", Now: at(1, 30)}); len(out.Excluded) != 1 || out.Excluded[0].Reason != ReasonUndated {
 		t.Errorf("%+v", out)
+	}
+}
+
+// fork alexdev: what Claude or ChatGPT reported stays in Donetick.
+func TestOutcomeIsNotOnGoogle(t *testing.T) {
+	user, description := 1, "Descrizione"
+	chore := &chModel.Chore{ID: 5, Name: "Offerta", Description: &description, IsActive: true, AssignedTo: &user, FrequencyType: chModel.FrequencyTypeOnce}
+	preview := func() Preview {
+		return buildPreview(previewInput{Chores: []*chModel.Chore{chore}, UserID: 1, UserTimezone: "Europe/Rome", Now: time.Date(2027, 1, 3, 9, 0, 0, 0, time.UTC)})
+	}
+	before := preview()
+	chore.NotificationMetadataV2 = chore.NotificationMetadataV2.WithOutcomes([]chModel.Outcome{{Text: "Bozza pronta", Link: "https://example.org/bozza", By: "claude"}})
+	if after := preview(); !reflect.DeepEqual(before, after) {
+		t.Errorf("before %+v\nafter %+v", before, after)
 	}
 }

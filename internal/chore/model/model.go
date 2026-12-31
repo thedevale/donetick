@@ -201,6 +201,7 @@ type NotificationMetadata struct {
 	CircleGroupID *int64                  `json:"circleGroupID" binding:"required_with=CircleGroup,omitempty,gt=0"`
 	Templates     []*NotificationTemplate `json:"templates,omitempty" validate:"max=5"` // Template for notification
 	Waiting       *Waiting                `json:"-"`                                    // fork alexdev: stored here, shown on the chore (see waiting.go)
+	Outcomes      []Outcome               `json:"-"`                                    // fork alexdev: the same (see outcome.go)
 }
 
 type NotificationTemplate struct {
@@ -249,7 +250,7 @@ type ChoreDetail struct {
 	AssignStrategy      AssignmentStrategy         `json:"assignStrategy" gorm:"column:assign_strategy"`  //
 	IsActive            bool                       `json:"isActive" gorm:"column:is_active"`
 	SyncVersion         int64                      `json:"syncVersion" gorm:"column:sync_version"`
-	NotificationMetaV2  *NotificationMetadata      `json:"-" gorm:"column:notification_meta_v2"` // fork alexdev: only for its Waiting
+	NotificationMetaV2  *NotificationMetadata      `json:"-" gorm:"column:notification_meta_v2"` // fork alexdev: only for its Waiting and Outcomes
 	Attachments         []storageModel.StorageFile `json:"attachments,omitempty" gorm:"-"`
 	ChoreMetadata                                  // fork alexdev
 }
