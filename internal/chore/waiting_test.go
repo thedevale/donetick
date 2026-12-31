@@ -44,6 +44,9 @@ func (r *waitingRig) call(want int, method, path, body string) string {
 func (r *waitingRig) add(chore chModel.Chore) {
 	r.t.Helper()
 	assignee := 1
+	if chore.AssignStrategy == "" {
+		chore.AssignStrategy = chModel.AssignmentStrategyKeepLastAssigned
+	}
 	chore.Name, chore.CircleID, chore.CreatedBy, chore.AssignedTo, chore.IsActive = "Task", 1, 1, &assignee, true
 	if chore.FrequencyType == "" {
 		chore.FrequencyType = chModel.FrequencyTypeOnce
@@ -96,11 +99,49 @@ func TestWaitingAndBack(t *testing.T) {
 		after.SyncVersion, after.UpdatedAt = before.SyncVersion, before.UpdatedAt
 		require.Equal(t, before, after)
 	}
-	for _, body := range []string{`{}`, `{"until":"` + inDays(0) + `"}`, `{"until":"tomorrow"}`, `{"now":true}`} {
+	for _, body := range []string{`{"until":"` + inDays(0) + `"}`, `{"until":"tomorrow"}`, `{"now":true}`} {
 		r.call(400, http.MethodPut, "/chores/1/waiting", body)
 	}
 	require.NoError(t, r.db.Model(&chModel.Chore{}).Where("id = 1").Update("is_active", false).Error)
 	r.call(400, http.MethodPut, "/chores/1/waiting", `{"until":"`+inDays(3)+`"}`)
+}
+
+// With no date it waits until it is taken back, or until it is due; how long
+// it has been waiting survives a change and an undo.
+func TestWaitingWithNoDate(t *testing.T) {
+	r := newWaitingRig(t)
+	r.add(chModel.Chore{ID: 1})
+	r.call(200, http.MethodPut, "/chores/1/waiting", `{"for":"the client"}`)
+	later := time.Now().AddDate(1, 0, 0)
+	held := r.read(1)
+	require.True(t, held.IsWaiting(later, ""))
+	require.Contains(t, r.call(200, http.MethodGet, "/list?waiting=only", ""), `"until":""`)
+
+	began := time.Now().UTC().AddDate(0, 0, -5).Truncate(time.Second)
+	aged := *held.Waiting()
+	aged.Since = began
+	require.NoError(t, r.db.Model(&held).Update("notification_meta_v2", held.NotificationMetadataV2.WithWaiting(&aged)).Error)
+	r.call(200, http.MethodPut, "/chores/1/waiting", `{"until":"`+inDays(3)+`"}`)
+	require.True(t, began.Equal(r.wait(1).Since), "a change is not a new wait")
+	r.call(200, http.MethodPut, "/chores/1/waiting", `{}`)
+	require.True(t, began.Equal(r.wait(1).Since))
+
+	r.call(200, http.MethodPut, "/chores/1/waiting", `{"now":true}`)
+	back := r.read(1)
+	require.False(t, back.IsWaiting(time.Now(), ""))
+	undo := `{"since":"` + began.Format(time.RFC3339) + `"}`
+	r.call(200, http.MethodPut, "/chores/1/waiting", undo)
+	require.True(t, began.Equal(r.wait(1).Since), "undone, it goes on from where it was")
+	r.call(200, http.MethodDelete, "/chores/1/waiting", "")
+	require.Nil(t, r.wait(1))
+	r.call(200, http.MethodPut, "/chores/1/waiting", `{"since":"2999-01-01T00:00:00Z"}`)
+	require.False(t, r.wait(1).Since.After(time.Now()), "never in the future")
+
+	due := time.Now().UTC().AddDate(0, 0, 4)
+	require.NoError(t, r.db.Model(&chModel.Chore{}).Where("id = 1").Update("next_due_date", due).Error)
+	dated := r.read(1)
+	require.True(t, dated.IsWaiting(time.Now().AddDate(0, 0, 3), ""))
+	require.False(t, dated.IsWaiting(time.Now().AddDate(0, 0, 4), ""), "a due date is never hidden")
 }
 
 func TestWaitingPausesWhatIsInProgress(t *testing.T) {
@@ -222,4 +263,32 @@ func TestListLeavesOutWhatWaits(t *testing.T) {
 	require.ElementsMatch(t, []int{1, 2, 3}, ids(""))
 	require.ElementsMatch(t, []int{1, 3}, ids("?waiting=exclude"))
 	require.ElementsMatch(t, []int{2}, ids("?waiting=only"))
+}
+
+// Undoing a completion gives a one-time chore back as it was, due date
+// included, and with its wait.
+func TestUndoKeepsTheDueDate(t *testing.T) {
+	r := newWaitingRig(t)
+	r.router.POST("/chores/:id/do", r.h.CompleteChore)
+	r.router.POST("/chores/:id/undo", r.h.UndoChore)
+	due := time.Now().UTC().AddDate(0, 0, 9).Truncate(time.Second)
+	r.add(chModel.Chore{ID: 1, NextDueDate: &due})
+	r.add(chModel.Chore{ID: 2, NextDueDate: &due, FrequencyType: chModel.FrequencyTypeTrigger})
+	r.add(chModel.Chore{ID: 3})
+	r.call(200, http.MethodPut, "/chores/1/waiting", `{"until":"`+inDays(3)+`"}`)
+	for id, want := range map[int]*time.Time{1: &due, 2: &due, 3: nil} {
+		path := fmt.Sprintf("/chores/%d/", id)
+		r.call(200, http.MethodPost, path+"do", `{}`)
+		require.False(t, r.read(id).IsActive, id)
+		r.call(200, http.MethodPost, path+"undo", `{}`)
+		back := r.read(id)
+		require.True(t, back.IsActive, id)
+		if want == nil {
+			require.Nil(t, back.NextDueDate, id)
+		} else {
+			require.NotNil(t, back.NextDueDate, id)
+			require.True(t, want.Equal(*back.NextDueDate), id)
+		}
+	}
+	require.NotNil(t, r.wait(1))
 }

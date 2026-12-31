@@ -4929,7 +4929,7 @@ func (h *Handler) UndoChore(c *gin.Context) {
 	}
 
 	// Check if user can access this chore
-	chore, err := h.choreRepo.GetChore(c, choreID, currentUser.ID, currentUser.CircleID)
+	_, err = h.choreRepo.GetChore(c, choreID, currentUser.ID, currentUser.CircleID)
 	if err != nil {
 		logger.Error("Failed to retrieve chore", "error", err)
 		c.JSON(500, gin.H{
@@ -4958,7 +4958,6 @@ func (h *Handler) UndoChore(c *gin.Context) {
 	// Determine previous state based on action type
 	var previousAssignedTo *int
 	var previousDueDate *time.Time
-	reactivateOneTimeChore := false
 
 	switch lastAction.Status {
 	case chModel.ChoreHistoryStatusCompleted, chModel.ChoreHistoryStatusSkipped:
@@ -4967,9 +4966,6 @@ func (h *Handler) UndoChore(c *gin.Context) {
 		// they are exactly the state to restore on undo.
 		previousAssignedTo = lastAction.AssignedTo
 		previousDueDate = lastAction.DueDate
-		if chore.FrequencyType == chModel.FrequencyTypeOnce || chore.FrequencyType == chModel.FrequencyTypeNoRepeat || chore.FrequencyType == chModel.FrequencyTypeTrigger {
-			reactivateOneTimeChore = true
-		}
 
 	case chModel.ChoreHistoryStatusPendingApproval:
 		// For pending approval, restore to the state before submission
@@ -4988,7 +4984,8 @@ func (h *Handler) UndoChore(c *gin.Context) {
 		return
 	}
 
-	// Perform the undo
+	// Perform the undo. It reactivates the chore too; fork alexdev: a one-time
+	// chore gets its due date back like any other.
 	err = h.choreRepo.UndoChoreAction(c, choreID, lastAction.ID, currentUser.CircleID, previousAssignedTo, previousDueDate)
 	if err != nil {
 		logger.Error("Failed to undo chore action", "error", err)
@@ -4996,19 +4993,6 @@ func (h *Handler) UndoChore(c *gin.Context) {
 			"error": "Failed to undo action",
 		})
 		return
-	}
-
-	if reactivateOneTimeChore {
-		if err := h.choreRepo.UpdateChoreFields(c, choreID, map[string]interface{}{
-			"is_active":     true,
-			"next_due_date": nil,
-		}); err != nil {
-			logger.Error("Failed to reactivate one-time chore after undo", "error", err)
-			c.JSON(500, gin.H{
-				"error": "Failed to restore chore state",
-			})
-			return
-		}
 	}
 
 	// Special handling for rejected actions - restore to pending approval

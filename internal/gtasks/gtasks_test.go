@@ -587,4 +587,19 @@ func TestWaitingOnGoogle(t *testing.T) {
 	if replanned := task(at(1, 10)); *replanned.Due != "2027-01-15" {
 		t.Errorf("a day planned afterwards counts: %s", *replanned.Due)
 	}
+
+	// With no date to come back: on the due day, or with no date at all.
+	chore.NotificationMetadataV2 = chore.NotificationMetadataV2.WithWaiting(&chModel.Waiting{Since: at(1, 1), Due: &due, Planned: planned})
+	if open := task(at(1, 3)); *open.Due != "2027-01-20" || !strings.Contains(open.Notes, "In attesa: torna il 20/01") {
+		t.Errorf("%s %s", *open.Due, open.Notes)
+	}
+	chore.NextDueDate = nil
+	chore.NotificationMetadataV2 = chore.NotificationMetadataV2.WithWaiting(&chModel.Waiting{Since: at(1, 1), Planned: planned})
+	out := buildPreview(previewInput{Chores: []*chModel.Chore{chore}, UserID: 1, UserTimezone: "Europe/Rome", Now: at(1, 30), Settings: Settings{IncludeUndated: true}})
+	if len(out.Tasks) != 1 || out.Tasks[0].Due != nil || !strings.Contains(out.Tasks[0].Notes, "In attesa, senza data, dal 01/01") {
+		t.Errorf("%+v", out)
+	}
+	if out := buildPreview(previewInput{Chores: []*chModel.Chore{chore}, UserID: 1, UserTimezone: "Europe/Rome", Now: at(1, 30)}); len(out.Excluded) != 1 || out.Excluded[0].Reason != ReasonUndated {
+		t.Errorf("%+v", out)
+	}
 }

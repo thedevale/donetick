@@ -42,7 +42,13 @@ func TestWaitingThroughTheTools(t *testing.T) {
 	require.True(t, listed("exclude"))
 	require.False(t, listed("only"))
 
-	for _, bad := range []map[string]any{{"id": id}, {"until": until}, {"id": id, "until": "friday"}, {"id": id, "until": "2020-01-01"}} {
+	mustSucceed(t, engine, alexToken, "set_chore_waiting", map[string]any{"id": id})
+	got = mustCall[map[string]any](t, engine, alexToken, "get_chore", map[string]any{"id": id})
+	require.Equal(t, "", got["waiting"].(map[string]any)["until"], "until I tell you")
+	require.True(t, listed("only"))
+	require.False(t, listed("exclude"))
+
+	for _, bad := range []map[string]any{{"until": until}, {"id": id, "until": "friday"}, {"id": id, "until": "2020-01-01"}} {
 		mustFail(t, engine, alexToken, "set_chore_waiting", bad)
 	}
 	mustFail(t, engine, alexToken, "list_chores", map[string]any{"waiting": "maybe"})

@@ -1,7 +1,8 @@
 package model
 
 // fork alexdev: "Waiting". A chore that depends on somebody else is put aside
-// until a day, and comes back by itself. Nothing is scheduled: whether it is
+// until a day, when it comes back by itself, or with no day until somebody
+// takes it back. Nothing is scheduled: whether it is
 // still waiting is worked out from the dates each time, so it is right across
 // midnight and after a restart. The due date is never changed.
 //
@@ -21,9 +22,9 @@ import (
 const MaxWaitingFor = 200
 
 type Waiting struct {
-	Until string    `json:"until"`         // YYYY-MM-DD: the day the chore comes back
+	Until string    `json:"until"`         // YYYY-MM-DD: the day the chore comes back, "" for no day
 	For   string    `json:"for,omitempty"` // who or what is awaited
-	Since time.Time `json:"since"`
+	Since time.Time `json:"since"`         // when the wait began; changing it keeps this
 	// What the chore looked like when it was put aside.
 	Due     *time.Time `json:"due,omitempty"`
 	Planned string     `json:"planned,omitempty"`
@@ -35,11 +36,13 @@ type Waiting struct {
 // user's local day.
 func CheckWaiting(until, awaited, today string) (string, string, error) {
 	until, awaited = strings.TrimSpace(until), strings.TrimSpace(awaited)
-	if _, err := time.Parse(DateOnlyLayout, until); err != nil {
-		return "", "", errors.New("until must be a date in the form YYYY-MM-DD")
-	}
-	if until <= today {
-		return "", "", errors.New("until must be a day after today")
+	if until != "" {
+		if _, err := time.Parse(DateOnlyLayout, until); err != nil {
+			return "", "", errors.New("until must be a date in the form YYYY-MM-DD, or empty for no date")
+		}
+		if until <= today {
+			return "", "", errors.New("until must be a day after today")
+		}
 	}
 	if utf8.RuneCountInString(awaited) > MaxWaitingFor {
 		return "", "", errors.New("for can be at most 200 characters")
@@ -71,17 +74,19 @@ func (w *Waiting) dueReturn(due *time.Time, loc *time.Location) *time.Time {
 }
 
 // ReturnDay is the day the chore comes back: the one chosen, or an earlier one
-// its due date asks for.
+// its due date asks for. It is "" when nothing but the user brings it back.
 func (w *Waiting) ReturnDay(due *time.Time, loc *time.Location) string {
 	if at := w.dueReturn(due, loc); at != nil {
-		return min(w.Until, at.In(loc).Format(DateOnlyLayout))
+		if day := at.In(loc).Format(DateOnlyLayout); w.Until == "" || day < w.Until {
+			return day
+		}
 	}
 	return w.Until
 }
 
 // Active reports whether the chore is still put aside.
 func (w *Waiting) Active(due *time.Time, now time.Time, loc *time.Location) bool {
-	if w == nil || now.In(loc).Format(DateOnlyLayout) >= w.Until {
+	if w == nil || (w.Until != "" && now.In(loc).Format(DateOnlyLayout) >= w.Until) {
 		return false
 	}
 	at := w.dueReturn(due, loc)

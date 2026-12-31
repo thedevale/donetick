@@ -197,11 +197,14 @@ e non inviano nulla: il messaggio parte solo quando lo invia l'utente.
 
 ## Cosa cambia: "In attesa"
 
-- **Tasto** su schede, elenchi, menu e dettaglio: chiede il giorno in cui l'attività torna e,
-  se si vuole, chi o cosa si aspetta. `PUT /api/v1/chores/:id/waiting` con
+- **Tasto** su schede, elenchi, menu e dettaglio: chiede il giorno in cui l'attività torna
+  (o "Senza data") e, se si vuole, chi o cosa si aspetta. `PUT /api/v1/chores/:id/waiting` con
   `{"until": "2027-01-08", "for": "…"}`; `{"now": true}` la riprende subito; `DELETE` la rimette
   com'era (in corso, se lo era). La chore ha il campo `waiting`, in sola lettura negli altri
   endpoint.
+- **Senza data**: `until` vuoto o assente. Aspetta finché non la si riprende; se ha una scadenza
+  torna comunque quel giorno. `since` dice da quando aspetta: cambiare l'attesa non lo azzera.
+  Nella vista "In attesa" queste stanno per prime, dalla più vecchia.
 - **Finché aspetta** non è in "Da fare adesso", "Oggi", "In corso", "In arrivo" né tra le
   scadute da sbrigare; resta negli elenchi completi, con il giorno del ritorno, e nella vista
   "In attesa", che compare solo se ce n'è almeno una. Nei filtri è lo stato 4, mai salvato
@@ -216,7 +219,8 @@ e non inviano nulla: il messaggio parte solo quando lo invia l'utente.
 - **Convivenza**: modifiche e sincronizzazioni delle fonti non tolgono l'attesa. Avviarla la
   toglie. In una ripetizione l'occorrenza dopo non la eredita.
 - **Google Tasks**: durante l'attesa sta sul giorno del ritorno, con la nota "In attesa di …" e
-  la scadenza vera; poi segue la data di oggi finché non è finita.
+  la scadenza vera; poi segue la data di oggi finché non è finita. Senza data e
+  senza scadenza sta tra quelle senza data (o non c'è, se l'opzione "attività senza data" è spenta).
 - **MCP**: `list_chores` con `waiting`, `set_chore_waiting` e `resume_chore`.
 - Nessuna colonna nuova: sta nel JSON `notification_meta_v2`, sotto `waiting`, e non compare tra
   le impostazioni delle notifiche. Il tag precedente lo ignora (e lo perde se modifica quella

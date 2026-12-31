@@ -288,14 +288,17 @@ func assignedTo(chore *chModel.Chore, userID int) bool {
 // dueDay is the day Google gets: the planned day when there is one, otherwise
 // the local day of the due date (the chore's zone, then the user's, then the
 // server's, as for all-day chores). What was started and not finished moves on
-// to today. A chore put aside is there on the day it comes back, then today.
+// to today. A chore put aside is there on the day it comes back, then today;
+// with no day to come back it has no date.
 func dueDay(chore *chModel.Chore, userTimezone string, now time.Time) *string {
 	if waiting := chore.Waiting(); waiting != nil {
 		loc := chore.AllDayLocation(userTimezone)
 		today := now.In(loc).Format(chModel.DateOnlyLayout)
 		if waiting.Active(chore.NextDueDate, now, loc) {
-			day := waiting.ReturnDay(chore.NextDueDate, loc)
-			return &day
+			if day := waiting.ReturnDay(chore.NextDueDate, loc); day != "" {
+				return &day
+			}
+			return nil
 		}
 		if !waiting.Replanned(chore.PlannedDate, today) {
 			return &today
@@ -362,6 +365,8 @@ func taskNotes(chore *chModel.Chore, in previewInput) string {
 		}
 		if day, err := time.Parse(chModel.DateOnlyLayout, waiting.ReturnDay(chore.NextDueDate, loc)); err == nil {
 			line += ": torna il " + day.Format("02/01")
+		} else {
+			line += ", senza data, dal " + waiting.Since.In(loc).Format("02/01")
 		}
 		lines = append(lines, line)
 	}

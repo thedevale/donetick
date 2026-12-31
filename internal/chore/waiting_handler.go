@@ -12,11 +12,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// WaitingReq asks to put a chore aside until a day, or to take it back now.
+// WaitingReq asks to put a chore aside, or to take it back now.
 type WaitingReq struct {
-	Until string `json:"until"` // YYYY-MM-DD, after today
-	For   string `json:"for"`   // who or what is awaited, optional
-	Now   bool   `json:"now"`   // take it back now, instead of until
+	Until string     `json:"until"` // YYYY-MM-DD, after today; empty for no date
+	For   string     `json:"for"`   // who or what is awaited, optional
+	Now   bool       `json:"now"`   // take it back now, instead of until
+	Since *time.Time `json:"since"` // when it began, to put back a wait just ended
 }
 
 // choreToAct reads the chore of the route for a user allowed to work on it,
@@ -61,15 +62,15 @@ func (h *Handler) choreToAct(c *gin.Context) (chore *chModel.Chore, actual, effe
 
 // SetWaiting godoc
 //
-//	@Summary		Put a chore aside until a day
-//	@Description	Marks a chore as waiting for somebody or something until a day, when it comes back by itself, or takes it back now (fork alexdev). The due date does not change.
+//	@Summary		Put a chore aside
+//	@Description	Marks a chore as waiting for somebody or something until a day, when it comes back by itself, or with no date until it is taken back; or takes it back now (fork alexdev). The due date does not change.
 //	@Tags			chores
 //	@Accept			json
 //	@Produce		json
 //	@Security		JWTKeyAuth
 //	@Security		APIKeyAuth
 //	@Param			id		path		int						true	"Chore ID"
-//	@Param			body	body		WaitingReq				true	"until and for, or now"
+//	@Param			body	body		WaitingReq				true	"until (empty for no date) and for, or now"
 //	@Success		200		{object}	map[string]interface{}	"res: {waiting, status, syncVersion}"
 //	@Failure		400		{object}	map[string]string		"error: Invalid request | Chore is archived or not waiting"
 //	@Failure		403		{object}	map[string]string		"error: You are not allowed to change this chore"
@@ -94,8 +95,8 @@ func (h *Handler) SetWaiting(c *gin.Context) {
 	if chore.PlannedDate != nil {
 		waiting.Planned = *chore.PlannedDate
 	}
+	old := chore.Waiting()
 	if req.Now {
-		old := chore.Waiting()
 		if old == nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Chore is not waiting"})
 			return
@@ -106,6 +107,12 @@ func (h *Handler) SetWaiting(c *gin.Context) {
 		if waiting.Until, waiting.For, err = chModel.CheckWaiting(req.Until, req.For, today); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
+		}
+		// Changing the day or who is awaited is not a new wait.
+		if old.Active(chore.NextDueDate, now, chore.AllDayLocation(effective.Timezone)) {
+			waiting.Since = old.Since
+		} else if req.Since != nil && req.Since.Before(now) {
+			waiting.Since = req.Since.UTC()
 		}
 	}
 	h.writeWaiting(c, chore, waiting, false, actual, effective)

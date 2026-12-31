@@ -30,7 +30,7 @@ var choreTools = []tool{
 		Name:  "list_chores",
 		Title: "List chores",
 		Description: "List the chores (tasks) the user can see in their circle, with due dates, assignees, recurrence, labels and projects. People appear as numeric user ids. A chore with allDay true is due on the day of nextDueDate in its time zone, not at a time; nextDueDate is then 23:59:59 local time. " +
-			"A chore with waiting set was put aside because it depends on somebody else: it is not to be done until the day in waiting.until, or its due date if that comes first. " +
+			"A chore with waiting set was put aside because it depends on somebody else: it is not to be done until the day in waiting.until, or its due date if that comes first; an empty until means until the user takes it back. waiting.since is when the wait began. " +
 			"When the user asks what to do today or now, set waiting to exclude.", // fork alexdev
 		InputSchema: inputs(schema{
 			"waiting":         oneOf("Chores put aside, waiting for somebody or something: exclude leaves them out, only returns just them. Those that already came back count as not waiting. Defaults to returning every chore.", "exclude", "only"),
@@ -192,12 +192,12 @@ var choreTools = []tool{
 		// fork alexdev
 		Name:        "set_chore_waiting",
 		Title:       "Put chore on hold",
-		Description: "Put a chore aside because it depends on somebody or something else (a client, a supplier), until a day: it leaves the working views and comes back by itself that day, or when its due date arrives first. The due date does not change; if it falls before until, tell the user. Calling it again changes the day. Returns the wait and the status.",
+		Description: "Put a chore aside because it depends on somebody or something else (a client, a supplier), until a day, or with no date until the user takes it back: it leaves the working views and comes back by itself that day, or when its due date arrives first. The due date does not change; if it falls before until, or there is no until, tell the user it comes back then. Calling it again replaces both until and for. Returns the wait and the status.",
 		InputSchema: inputs(schema{
 			"id":    property("integer", choreIDHelp),
-			"until": property("string", "Day the chore comes back, YYYY-MM-DD, after today. For \"until Friday\" give that Friday."),
+			"until": property("string", "Day the chore comes back, YYYY-MM-DD, after today. For \"until Friday\" give that Friday. Left out for no date (\"until I tell you\"): do not make one up."),
 			"for":   property("string", "Who or what is awaited, up to 200 characters. Left out for none."),
-		}, "id", "until"),
+		}, "id"),
 		Annotations: overwriting,
 		run: request(func(arguments json.RawMessage) (apiCall, error) {
 			var args struct {
@@ -211,8 +211,8 @@ var choreTools = []tool{
 			if args.ID == nil {
 				return apiCall{}, errors.New("id is required")
 			}
-			if !isDay(args.Until) {
-				return apiCall{}, errors.New("until must be a day such as 2026-01-31")
+			if args.Until != "" && !isDay(args.Until) {
+				return apiCall{}, errors.New("until must be a day such as 2026-01-31, or left out for no date")
 			}
 			path := fmt.Sprintf("/api/v1/chores/%d/waiting", *args.ID)
 			args.ID = nil

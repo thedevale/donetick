@@ -39,6 +39,10 @@ func TestWaitingAcrossDaysAndDueDates(t *testing.T) {
 		{"already overdue", "2026-12-31 18:00:00", "2027-01-04", "2026-12-20 23:59:59", "2026-12-20 23:59:59", "2027-01-02 12:00:00", true, "2027-01-04"},
 		{"due date moved to the past meanwhile", "2026-12-31 18:00:00", "2027-01-10", "2027-01-08 23:59:59", "2026-12-30 23:59:59", "2027-01-02 12:00:00", false, "2026-12-31"},
 		{"due date moved later meanwhile", "2026-12-31 18:00:00", "2027-01-10", "2027-01-02 23:59:59", "2027-01-20 23:59:59", "2027-01-05 12:00:00", true, "2027-01-10"},
+		{"no day, a year later", "2026-12-31 18:00:00", "", "", "", "2027-12-31 18:00:00", true, ""},
+		{"no day, before its due date", "2026-12-31 18:00:00", "", "2027-01-05 23:59:59", "2027-01-05 23:59:59", "2027-01-04 23:59:59", true, "2027-01-05"},
+		{"no day, on its due date", "2026-12-31 18:00:00", "", "2027-01-05 23:59:59", "2027-01-05 23:59:59", "2027-01-05 00:00:00", false, "2027-01-05"},
+		{"no day, already overdue", "2026-12-31 18:00:00", "", "2026-12-20 23:59:59", "2026-12-20 23:59:59", "2027-02-02 12:00:00", true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := &Waiting{Until: tc.until, Since: at(tc.since)}
@@ -58,7 +62,10 @@ func TestCheckWaiting(t *testing.T) {
 	until, awaited, err := CheckWaiting(" 2027-01-04 ", " the client ", "2026-12-31")
 	require.NoError(t, err)
 	require.Equal(t, []string{"2027-01-04", "the client"}, []string{until, awaited})
-	for _, bad := range [][2]string{{"2026-12-31", ""}, {"2026-12-30", ""}, {"2027-02-30", ""}, {"", ""}, {"2027-01-04", strings.Repeat("x", 201)}, {"2027-01-04", "a\x00b"}} {
+	until, _, err = CheckWaiting(" ", "", "2026-12-31")
+	require.NoError(t, err, "no date")
+	require.Empty(t, until)
+	for _, bad := range [][2]string{{"2026-12-31", ""}, {"2026-12-30", ""}, {"2027-02-30", ""}, {"2027-01-04", strings.Repeat("x", 201)}, {"2027-01-04", "a\x00b"}} {
 		_, _, err := CheckWaiting(bad[0], bad[1], "2026-12-31")
 		require.Error(t, err, bad)
 	}
