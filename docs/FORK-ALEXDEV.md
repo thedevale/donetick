@@ -247,7 +247,7 @@ e non inviano nulla: il messaggio parte solo quando lo invia l'utente.
 - Le sincronizzazioni delle fonti non lo toccano; in Google Tasks non compare.
 - Nessuna colonna nuova: sta nel JSON `notification_meta_v2`, sotto `outcomes`. Il tag precedente
   lo ignora (e lo perde se modifica quella chore), quindi per tornare indietro basta rimettere
-  quello.
+  quello. Un filtro salvato con la condizione `outcome` lì mostra tutto: la condizione è ignorata.
 
 ## Cosa cambia: metadati strutturati delle chore
 
