@@ -170,6 +170,31 @@ e non inviano nulla: il messaggio parte solo quando lo invia l'utente.
 - Nessuna migrazione: per tornare indietro basta il tag precedente. Le etichette restano come
   etichette normali; la condizione `workType` dei filtri salvati viene ignorata.
 
+## Cosa cambia: "Metti in corso" porta a oggi, vista predefinita e progetto in lista
+
+- **Metti in corso**: tasto su schede, elenchi, ricerca e dettaglio, anche senza Claude o
+  ChatGPT (che fanno la stessa cosa). `PUT /api/v1/chores/:id/start` segna l'attività in corso
+  e mette `plannedDate` a oggi, nel fuso dell'attività; la scadenza non cambia. La risposta
+  contiene `plannedDate`.
+- **I giorni dopo** un'attività in corso o in pausa conta ancora come di oggi, salvo che sia
+  pianificata più avanti: resta in "Oggi" e "In corso", e ha una sezione sua in Panoramica.
+- **Annulla** (`DELETE …/start`) rimette il giorno pianificato di prima, ma solo se nel
+  frattempo non è stato cambiato a mano. Il valore di prima sta in due colonne facoltative di
+  `time_sessions` (`planned_day`, `planned_before`).
+- **Ripetizioni**: completata l'attività, la successiva non eredita il giorno messo
+  dall'avvio.
+- **Google Tasks**: un'attività in corso compare alla data di oggi finché non è finita; le
+  note riportano la scadenza vera.
+- **Vista predefinita**: `ai_launch.default_filter_id` è il filtro salvato con cui si apre
+  `/chores` senza altri parametri (0 o assente: come upstream). Vale solo per chi vede quel
+  filtro. I link con filtro, progetto o ricerca e la vista scelta a mano non vengono toccati.
+- **Progetto in lista**: al posto dell'assegnatario si vede il progetto col suo colore;
+  l'assegnatario resta quando è un'altra persona.
+- **Ricerca**: la finestra Cerca andava in errore perché stava fuori da
+  `ImpersonateUserProvider`.
+- Le due colonne si aggiungono da sole all'avvio; il tag precedente le ignora, quindi per
+  tornare indietro basta rimettere quello.
+
 ## Cosa cambia: metadati strutturati delle chore
 
 Campi opzionali, solo informativi: non cambiano completamento, ricorrenze, scadenza

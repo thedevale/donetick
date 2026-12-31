@@ -1853,6 +1853,17 @@ func (h *Handler) StartChore(c *gin.Context) {
 		})
 		return
 	}
+	if session != nil { // fork alexdev: in progress means to be finished today
+		today := actionTime.In(chore.AllDayLocation(effectiveUser.Timezone)).Format(chModel.DateOnlyLayout)
+		updatedSyncVersion, err = h.choreRepo.PlanForStart(c, chore, session.ID, today)
+		if err != nil {
+			logger.Errorw("Failed to plan the started chore for today", "error", err)
+			c.JSON(500, gin.H{
+				"error": "Error updating chore status",
+			})
+			return
+		}
+	}
 	chore.SyncVersion = updatedSyncVersion
 	if h.realTimeService != nil {
 		chore.Status = chModel.ChoreStatusInProgress
@@ -1863,6 +1874,7 @@ func (h *Handler) StartChore(c *gin.Context) {
 			"updatedAt":      time.Now().UTC(),
 			"status":         chModel.ChoreStatusInProgress,
 			"timerUpdatedAt": session.UpdateAt,
+			"plannedDate":    chore.PlannedDate,
 		}
 		broadcaster.BroadcastChoreUpdated(chore, &effectiveUser.User, changes, nil)
 	}
@@ -1874,6 +1886,7 @@ func (h *Handler) StartChore(c *gin.Context) {
 				"status":         chModel.ChoreStatusInProgress,
 				"duration":       session.Duration,
 				"syncVersion":    updatedSyncVersion,
+				"plannedDate":    chore.PlannedDate,
 			},
 		})
 	}

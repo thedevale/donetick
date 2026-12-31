@@ -148,3 +148,16 @@ func TestSetWorkTypeOnlyTouchesItsOwnLabels(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, call(h, 2, http.MethodPut, "/chores/7/type", `{"type":"chat"}`).Code)
 	require.Equal(t, http.StatusNotFound, call(h, 1, http.MethodPut, "/chores/99/type", `{"type":"chat"}`).Code)
 }
+
+// The list opens with the configured filter only for who can see it.
+func TestDefaultFilterIsGivenToWhoSeesIt(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		h, db := newTestHandler(t, config.AILaunchConfig{DefaultFilterID: 5})
+		require.NoError(t, db.Table("filters").Create(map[string]any{"id": 5, "name": "All", "circle_id": 1, "created_by": 1, "is_shared": shared, "conditions": "[]"}).Error)
+		for user, want := range map[int]bool{1: true, 2: shared} {
+			require.Equal(t, want, strings.Contains(call(h, user, http.MethodGet, "/", "").Body.String(), `"defaultFilterId":5`))
+		}
+	}
+	h, _ := newTestHandler(t, config.AILaunchConfig{DefaultFilterID: 5})
+	require.NotContains(t, call(h, 1, http.MethodGet, "/", "").Body.String(), "defaultFilterId", "a deleted filter is ignored")
+}

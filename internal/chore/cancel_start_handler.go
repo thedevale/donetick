@@ -74,7 +74,7 @@ func (h *Handler) CancelStart(c *gin.Context) {
 		chore.Status = chModel.ChoreStatusNoStatus
 		if h.realTimeService != nil {
 			h.realTimeService.GetEventBroadcaster().BroadcastChoreUpdated(chore, &effectiveUser.User, map[string]interface{}{
-				"updatedBy": actualUser.ID, "updatedAt": time.Now().UTC(), "status": chModel.ChoreStatusNoStatus,
+				"updatedBy": actualUser.ID, "updatedAt": time.Now().UTC(), "status": chModel.ChoreStatusNoStatus, "plannedDate": chore.PlannedDate,
 			}, nil)
 		}
 	default:
@@ -82,6 +82,6 @@ func (h *Handler) CancelStart(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"res": gin.H{
-		"status": chModel.ChoreStatusNoStatus, "duration": 0, "timerUpdatedAt": nil, "syncVersion": version,
+		"status": chModel.ChoreStatusNoStatus, "duration": 0, "timerUpdatedAt": nil, "syncVersion": version, "plannedDate": chore.PlannedDate,
 	}})
 }

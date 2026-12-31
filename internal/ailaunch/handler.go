@@ -30,6 +30,7 @@ type Settings struct {
 	Projects           []Project      `json:"projects"`
 	WorkTypes          []WorkType     `json:"workTypes"`
 	WorkTypeRules      []WorkTypeRule `json:"workTypeRules"`
+	DefaultFilterID    int            `json:"defaultFilterId,omitempty"`
 }
 
 type Handler struct {
@@ -78,6 +79,15 @@ func (h *Handler) GetSettings(c *gin.Context) {
 	for _, project := range h.cfg.Projects {
 		if allowed[project.ProjectID] {
 			res.Projects = append(res.Projects, Project(project))
+		}
+	}
+	if h.cfg.DefaultFilterID > 0 {
+		var count int64
+		if err := h.db.WithContext(c).Table("filters").Where("id = ? AND circle_id = ? AND (created_by = ? OR is_shared = ?)",
+			h.cfg.DefaultFilterID, user.CircleID, user.ID, true).Count(&count).Error; err != nil {
+			logging.FromContext(c).Errorw("ailaunch: failed to read the default filter", "error", err)
+		} else if count > 0 {
+			res.DefaultFilterID = h.cfg.DefaultFilterID
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"res": res})

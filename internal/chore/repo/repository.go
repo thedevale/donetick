@@ -994,6 +994,9 @@ func (r *ChoreRepository) ApproveChore(c context.Context, chore *chModel.Chore, 
 		choreUpdates["sync_version"] = nextVersion
 
 		setNextScheduleUpdates(choreUpdates, chore, dueDate, nextAssignedTo)
+		if err := dropStartPlan(tx, chore.ID, choreUpdates); err != nil { // fork alexdev
+			return err
+		}
 
 		// Perform the update operation once, using the prepared updates map.
 		if err := tx.Model(&chModel.Chore{}).Where("id = ?", chore.ID).Updates(choreUpdates).Error; err != nil {
@@ -1116,6 +1119,9 @@ func (r *ChoreRepository) CompleteChore(c context.Context, chore *chModel.Chore,
 		choreUpdates["sync_version"] = nextVersion
 
 		setNextScheduleUpdates(choreUpdates, chore, dueDate, nextAssignedTo)
+		if err := dropStartPlan(tx, chore.ID, choreUpdates); err != nil { // fork alexdev
+			return err
+		}
 
 		// Perform the update operation once, using the prepared updates map.
 		if err := tx.Model(&chModel.Chore{}).Where("id = ?", chore.ID).Updates(choreUpdates).Error; err != nil {
@@ -1155,6 +1161,9 @@ func (r *ChoreRepository) SkipChore(c context.Context, chore *chModel.Chore, use
 		choreUpdates["sync_version"] = nextVersion
 
 		setNextScheduleUpdates(choreUpdates, chore, dueDate, nextAssignedTo)
+		if err := dropStartPlan(tx, chore.ID, choreUpdates); err != nil { // fork alexdev
+			return err
+		}
 
 		// Look for existing chore history with start or pause status
 		var existingHistory chModel.ChoreHistory

@@ -534,3 +534,23 @@ func TestHandlerConnectAndDisconnect(t *testing.T) {
 		require.Contains(t, res.Header().Get("Location"), "reason=consent_access_denied")
 	})
 }
+
+// fork alexdev: what was started and not finished is on Google today, every day
+// until it is done. Other planned days stay where they are.
+func TestDueDayFollowsWhatIsInProgress(t *testing.T) {
+	now := time.Date(2026, 12, 31, 23, 30, 0, 0, time.UTC) // already 1 January in Rome
+	for _, tc := range []struct {
+		status        chModel.Status
+		planned, want string
+	}{
+		{chModel.ChoreStatusNoStatus, "2026-12-30", "2026-12-30"},
+		{chModel.ChoreStatusInProgress, "2026-12-30", "2027-01-01"},
+		{chModel.ChoreStatusPaused, "2026-12-30", "2027-01-01"},
+		{chModel.ChoreStatusInProgress, "2027-01-05", "2027-01-05"},
+	} {
+		chore := &chModel.Chore{Status: tc.status, ChoreMetadata: chModel.ChoreMetadata{PlannedDate: &tc.planned}}
+		if got := dueDay(chore, "Europe/Rome", now); got == nil || *got != tc.want {
+			t.Errorf("%v planned %s: %v, want %s", tc.status, tc.planned, got, tc.want)
+		}
+	}
+}

@@ -107,7 +107,7 @@ func buildPreview(in previewInput) Preview {
 		}
 		reason := ""
 		recurring := chore.FrequencyType != chModel.FrequencyTypeOnce && chore.FrequencyType != ""
-		due := dueDay(chore, in.UserTimezone)
+		due := dueDay(chore, in.UserTimezone, in.Now)
 		switch {
 		case !assignedTo(chore, in.UserID):
 			reason = ReasonNotAssigned
@@ -287,10 +287,14 @@ func assignedTo(chore *chModel.Chore, userID int) bool {
 
 // dueDay is the day Google gets: the planned day when there is one, otherwise
 // the local day of the due date (the chore's zone, then the user's, then the
-// server's, as for all-day chores).
-func dueDay(chore *chModel.Chore, userTimezone string) *string {
+// server's, as for all-day chores). What was started and not finished moves on
+// to today.
+func dueDay(chore *chModel.Chore, userTimezone string, now time.Time) *string {
 	if chore.PlannedDate != nil && *chore.PlannedDate != "" {
 		day := *chore.PlannedDate
+		if chore.Status == chModel.ChoreStatusInProgress || chore.Status == chModel.ChoreStatusPaused {
+			day = max(day, now.In(chore.AllDayLocation(userTimezone)).Format(chModel.DateOnlyLayout))
+		}
 		return &day
 	}
 	if chore.NextDueDate == nil {

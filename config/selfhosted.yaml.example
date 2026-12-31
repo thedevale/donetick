@@ -140,6 +140,7 @@ google_tasks:
 ai_launch:
   claude_project_links: false # claude.ai/new?project=..., not documented
   prefer_browser: false
+  default_filter_id: 0 # saved filter the task list opens with, 0 for none
   projects: []
   # - project_id: 2
   #   code: true

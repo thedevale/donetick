@@ -248,6 +248,9 @@ type AILaunchConfig struct {
 	// WorkTypeRules suggests the kind of a task nobody has chosen one for. The
 	// first rule that matches wins.
 	WorkTypeRules []WorkTypeRule `mapstructure:"work_type_rules" yaml:"work_type_rules"`
+	// DefaultFilterID is the saved filter the task list opens with. A user who
+	// cannot see that filter gets the usual list.
+	DefaultFilterID int `mapstructure:"default_filter_id" yaml:"default_filter_id"`
 }
 
 // WorkTypeRule matches a task when every list that is not empty has a match.

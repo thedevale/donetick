@@ -529,6 +529,10 @@ type TimeSession struct {
 	PauseLog       PauseLogEntries   `json:"pauseLog" gorm:"column:pause_log;type:json"` // Track pause/resume times
 	UpdateBy       int               `json:"updatedBy" gorm:"column:updated_by"`         // Who last updated the session
 	UpdateAt       time.Time         `json:"updatedAt" gorm:"column:updated_at"`         // When the session was last updated
+	// fork alexdev: the day a start planned the chore for and the one planned
+	// before it ("" for none), YYYY-MM-DD. Missing on older sessions.
+	PlannedDay    *string `json:"-" gorm:"column:planned_day;size:10"`
+	PlannedBefore *string `json:"-" gorm:"column:planned_before;size:10"`
 }
 
 type TimeSessionStatus int8
