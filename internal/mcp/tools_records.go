@@ -209,7 +209,7 @@ var filterProperties = schema{
 			"isDueTomorrow, isDueThisWeek, isDueThisMonth, hasDueDate (has a planned day), hasNoDueDate (no planned day), before, after, between.\n" +
 			"- label: has or doesNotHave; value is a label id or a list of them.\n" +
 			"- project: is or isNot; value is a project id or a list of them.\n" +
-			"- outcome: is, isNot; value is [\"ready\"]: whether Claude or ChatGPT left an outcome still to be read.\n"+
+			"- outcome: is, isNot; value is [\"ready\"]: whether Claude or ChatGPT left an outcome still to be read.\n" +
 			"- points: equals, greaterThan, lessThan, greaterThanOrEqual or lessThanOrEqual; value is a number.",
 		"items": schema{
 			"type":                 "object",
