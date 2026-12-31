@@ -554,3 +554,37 @@ func TestDueDayFollowsWhatIsInProgress(t *testing.T) {
 		}
 	}
 }
+
+// fork alexdev: a chore put aside is on Google on the day it comes back, says
+// so in its notes and goes on to today once it is back.
+func TestWaitingOnGoogle(t *testing.T) {
+	rome, err := time.LoadLocation("Europe/Rome")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(month time.Month, day int) time.Time { return time.Date(2027, month, day, 10, 0, 0, 0, rome) }
+	due := time.Date(2027, 1, 20, 23, 59, 59, 0, rome)
+	planned, user := "2027-01-02", 1
+	chore := &chModel.Chore{ID: 5, Name: "Offerta", IsActive: true, AllDay: true, AssignedTo: &user, NextDueDate: &due,
+		FrequencyType: chModel.FrequencyTypeOnce, ChoreMetadata: chModel.ChoreMetadata{PlannedDate: &planned}}
+	chore.NotificationMetadataV2 = chore.NotificationMetadataV2.WithWaiting(&chModel.Waiting{Until: "2027-01-08", For: "il fornitore", Since: at(1, 1), Due: &due, Planned: planned})
+	task := func(now time.Time) PreviewTask {
+		t.Helper()
+		out := buildPreview(previewInput{Chores: []*chModel.Chore{chore}, UserID: 1, UserTimezone: "Europe/Rome", Now: now})
+		if len(out.Tasks) != 1 {
+			t.Fatalf("%+v", out)
+		}
+		return out.Tasks[0]
+	}
+	waiting := task(at(1, 3))
+	if *waiting.Due != "2027-01-08" || !strings.Contains(waiting.Notes, "In attesa di il fornitore: torna il 08/01") || !strings.Contains(waiting.Notes, "Scadenza: 20/01") {
+		t.Errorf("%s %s", *waiting.Due, waiting.Notes)
+	}
+	if back := task(at(1, 10)); *back.Due != "2027-01-10" || strings.Contains(back.Notes, "In attesa") {
+		t.Errorf("%s %s", *back.Due, back.Notes)
+	}
+	planned = "2027-01-15"
+	if replanned := task(at(1, 10)); *replanned.Due != "2027-01-15" {
+		t.Errorf("a day planned afterwards counts: %s", *replanned.Due)
+	}
+}

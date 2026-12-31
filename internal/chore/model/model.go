@@ -200,6 +200,7 @@ type NotificationMetadata struct {
 	CircleGroup   bool                    `json:"circleGroup,omitempty"`
 	CircleGroupID *int64                  `json:"circleGroupID" binding:"required_with=CircleGroup,omitempty,gt=0"`
 	Templates     []*NotificationTemplate `json:"templates,omitempty" validate:"max=5"` // Template for notification
+	Waiting       *Waiting                `json:"-"`                                    // fork alexdev: stored here, shown on the chore (see waiting.go)
 }
 
 type NotificationTemplate struct {
@@ -248,6 +249,7 @@ type ChoreDetail struct {
 	AssignStrategy      AssignmentStrategy         `json:"assignStrategy" gorm:"column:assign_strategy"`  //
 	IsActive            bool                       `json:"isActive" gorm:"column:is_active"`
 	SyncVersion         int64                      `json:"syncVersion" gorm:"column:sync_version"`
+	NotificationMetaV2  *NotificationMetadata      `json:"-" gorm:"column:notification_meta_v2"` // fork alexdev: only for its Waiting
 	Attachments         []storageModel.StorageFile `json:"attachments,omitempty" gorm:"-"`
 	ChoreMetadata                                  // fork alexdev
 }
@@ -460,7 +462,7 @@ func (c *Chore) CanComplete(userID int, circleUsers []*cModel.UserCircleDetail) 
 // get `error converting argument $12 type: unsupported type model.NotificationMetadata,  a struct` need
 // the `Value()` and `Scan()` methods to store and retrieve the `NotificationMetadata` struct in the database as JSON.
 func (n NotificationMetadata) Value() (driver.Value, error) {
-	return json.Marshal(n)
+	return n.store()
 }
 
 func (n *NotificationMetadata) Scan(value interface{}) error {
@@ -471,9 +473,9 @@ func (n *NotificationMetadata) Scan(value interface{}) error {
 	var err error
 	switch v := value.(type) {
 	case []byte:
-		err = json.Unmarshal(v, n)
+		err = n.load(v)
 	case string:
-		err = json.Unmarshal([]byte(v), n)
+		err = n.load([]byte(v))
 	default:
 		return errors.New("type assertion to []byte or string failed")
 	}

@@ -148,17 +148,21 @@ func fixed(method, path string) runner {
 // byID makes a tool whose only argument is the id in the route.
 func byID(method, pathFormat string) runner {
 	return request(func(arguments json.RawMessage) (apiCall, error) {
-		var args struct {
-			ID *int `json:"id"`
-		}
-		if _, err := decodeArguments(arguments, &args); err != nil {
-			return apiCall{}, err
-		}
-		if args.ID == nil {
-			return apiCall{}, errors.New("id is required")
-		}
-		return apiCall{method: method, path: fmt.Sprintf(pathFormat, *args.ID)}, nil
+		return idCall(arguments, method, pathFormat)
 	})
+}
+
+func idCall(arguments json.RawMessage, method, pathFormat string) (apiCall, error) {
+	var args struct {
+		ID *int `json:"id"`
+	}
+	if _, err := decodeArguments(arguments, &args); err != nil {
+		return apiCall{}, err
+	}
+	if args.ID == nil {
+		return apiCall{}, errors.New("id is required")
+	}
+	return apiCall{method: method, path: fmt.Sprintf(pathFormat, *args.ID)}, nil
 }
 
 // fetch gets the object a route returns, unwrapping the "res" envelope most

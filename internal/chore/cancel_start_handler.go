@@ -2,10 +2,8 @@ package chore
 
 import (
 	"net/http"
-	"strconv"
 	"time"
 
-	auth "donetick.com/core/internal/auth"
 	chModel "donetick.com/core/internal/chore/model"
 	"donetick.com/core/logging"
 	"github.com/gin-gonic/gin"
@@ -27,46 +25,17 @@ import (
 //	@Failure		500	{object}	map[string]string		"error: Failed to retrieve chore | Error cancelling the start"
 //	@Router			/chores/{id}/start [delete]
 func (h *Handler) CancelStart(c *gin.Context) {
-	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid ID"})
-		return
-	}
-	logger := logging.FromContext(c)
-	actualUser, impersonatedUser, hasImpersonation := auth.CurrentUserWithImpersonation(c)
-	if actualUser == nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication failed"})
-		return
-	}
-	effectiveUser := actualUser
-	if hasImpersonation {
-		effectiveUser = impersonatedUser
-	}
-	chore, err := h.choreRepo.GetChore(c, id, effectiveUser.ID, actualUser.CircleID)
-	if err != nil {
-		logger.Error("Failed to retrieve chore", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve chore"})
-		return
-	}
-	if !h.impersonationGuard(c, chore, actualUser, effectiveUser, hasImpersonation) {
-		return
-	}
-	circleUsers, err := h.circleRepo.GetCircleUsers(c, actualUser.CircleID)
-	if err != nil {
-		logger.Error("Failed to retrieve circle users", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve circle users"})
-		return
-	}
-	if !chore.CanComplete(effectiveUser.ID, circleUsers) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "You are not allowed to change this chore"})
+	chore, actualUser, effectiveUser := h.choreToAct(c)
+	if chore == nil {
 		return
 	}
 	version := chore.SyncVersion
 	switch chore.Status {
 	case chModel.ChoreStatusNoStatus: // already cancelled, for example by a second tap
 	case chModel.ChoreStatusInProgress, chModel.ChoreStatusPaused:
+		var err error
 		if version, err = h.choreRepo.CancelStart(c, chore); err != nil {
-			logger.Error("Failed to cancel the start", "error", err)
+			logging.FromContext(c).Error("Failed to cancel the start", "error", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Error cancelling the start"})
 			return
 		}

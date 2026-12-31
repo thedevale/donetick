@@ -324,8 +324,9 @@ func (c Chore) MarshalJSON() ([]byte, error) {
 	type fields Chore
 	return json.Marshal(struct {
 		fields
-		Source *ChoreSource `json:"source"`
-	}{fields(c), c.ChoreMetadata.Source()})
+		Source  *ChoreSource `json:"source"`
+		Waiting *Waiting     `json:"waiting"`
+	}{fields(c), c.ChoreMetadata.Source(), c.Waiting()})
 }
 
 // UnmarshalJSON reads the nested "source" object back into the columns.
@@ -333,13 +334,17 @@ func (c *Chore) UnmarshalJSON(data []byte) error {
 	type fields Chore
 	var decoded struct {
 		*fields
-		Source *ChoreSource `json:"source"`
+		Source  *ChoreSource `json:"source"`
+		Waiting *Waiting     `json:"waiting"`
 	}
 	decoded.fields = (*fields)(c)
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
 	c.ChoreMetadata.SetSource(decoded.Source)
+	if decoded.Waiting != nil {
+		c.NotificationMetadataV2 = c.NotificationMetadataV2.WithWaiting(decoded.Waiting)
+	}
 	return nil
 }
 
@@ -348,8 +353,9 @@ func (c ChoreDetail) MarshalJSON() ([]byte, error) {
 	type fields ChoreDetail
 	return json.Marshal(struct {
 		fields
-		Source *ChoreSource `json:"source"`
-	}{fields(c), c.ChoreMetadata.Source()})
+		Source  *ChoreSource `json:"source"`
+		Waiting *Waiting     `json:"waiting"`
+	}{fields(c), c.ChoreMetadata.Source(), c.NotificationMetaV2.waiting()})
 }
 
 // Columns maps the metadata to its database columns, for partial updates.

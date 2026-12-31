@@ -266,6 +266,9 @@ func (r *ChoreRepository) updateChoreVisibility(ctx context.Context, chore *chMo
 			chore.BoardPosition = 0
 		}
 
+		// fork alexdev: an edit, or a source writing its chore again, never ends a wait.
+		chore.NotificationMetadataV2 = chore.NotificationMetadataV2.WithWaiting(previousChore.Waiting())
+
 		var previousAssignees []chModel.ChoreAssignees
 		if err := lockedQuery().Where("chore_id = ?", chore.ID).Find(&previousAssignees).Error; err != nil {
 			return err
@@ -1481,6 +1484,7 @@ func (r *ChoreRepository) GetChoreDetailByID(c context.Context, choreID int, cir
 		chores.source_system, chores.source_external_id, chores.source_url, chores.completion_mode,
 		chores.source_sync_status, chores.source_synced_at, chores.source_sync_error,
 		chores.due_origin, chores.due_reason, chores.event_at, chores.event_all_day, chores.planned_date,
+		chores.notification_meta_v2,
 		chores.sync_version,
 		CAST(MAX(time_sessions.duration) AS INTEGER) as duration,
 		time_sessions.start_time as start_time,

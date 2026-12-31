@@ -195,6 +195,33 @@ e non inviano nulla: il messaggio parte solo quando lo invia l'utente.
 - Le due colonne si aggiungono da sole all'avvio; il tag precedente le ignora, quindi per
   tornare indietro basta rimettere quello.
 
+## Cosa cambia: "In attesa"
+
+- **Tasto** su schede, elenchi, menu e dettaglio: chiede il giorno in cui l'attività torna e,
+  se si vuole, chi o cosa si aspetta. `PUT /api/v1/chores/:id/waiting` con
+  `{"until": "2027-01-08", "for": "…"}`; `{"now": true}` la riprende subito; `DELETE` la rimette
+  com'era (in corso, se lo era). La chore ha il campo `waiting`, in sola lettura negli altri
+  endpoint.
+- **Finché aspetta** non è in "Da fare adesso", "Oggi", "In corso", "In arrivo" né tra le
+  scadute da sbrigare; resta negli elenchi completi, con il giorno del ritorno, e nella vista
+  "In attesa", che compare solo se ce n'è almeno una. Nei filtri è lo stato 4, mai salvato
+  sulla chore. `GET /chores/?waiting=exclude|only`.
+- **Ritorno**: niente di pianificato sul server, si calcola dalle date nel fuso dell'attività
+  (`internal/chore/model/waiting.go` e `src/utils/Waiting.js`, con gli stessi esempi nei test).
+  Il giorno scelto torna in "Da fare adesso" con il segno "È tornata", che resta finché non la
+  si avvia, completa, ripianifica o si toglie il segno. Nessuna notifica.
+- **Scadenza**: non cambia mai. Se cade prima del ritorno l'attività torna quel giorno (se
+  scade il giorno stesso, appena è scaduta). Una già scaduta quando la si mette da parte
+  aspetta fino al giorno scelto.
+- **Convivenza**: modifiche e sincronizzazioni delle fonti non tolgono l'attesa. Avviarla la
+  toglie. In una ripetizione l'occorrenza dopo non la eredita.
+- **Google Tasks**: durante l'attesa sta sul giorno del ritorno, con la nota "In attesa di …" e
+  la scadenza vera; poi segue la data di oggi finché non è finita.
+- **MCP**: `list_chores` con `waiting`, `set_chore_waiting` e `resume_chore`.
+- Nessuna colonna nuova: sta nel JSON `notification_meta_v2`, sotto `waiting`, e non compare tra
+  le impostazioni delle notifiche. Il tag precedente lo ignora (e lo perde se modifica quella
+  chore), quindi per tornare indietro basta rimettere quello.
+
 ## Cosa cambia: metadati strutturati delle chore
 
 Campi opzionali, solo informativi: non cambiano completamento, ricorrenze, scadenza

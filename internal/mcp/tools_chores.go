@@ -27,18 +27,22 @@ const (
 
 var choreTools = []tool{
 	{
-		Name:        "list_chores",
-		Title:       "List chores",
-		Description: "List the chores (tasks) the user can see in their circle, with due dates, assignees, recurrence, labels and projects. People appear as numeric user ids. A chore with allDay true is due on the day of nextDueDate in its time zone, not at a time; nextDueDate is then 23:59:59 local time.",
+		Name:  "list_chores",
+		Title: "List chores",
+		Description: "List the chores (tasks) the user can see in their circle, with due dates, assignees, recurrence, labels and projects. People appear as numeric user ids. A chore with allDay true is due on the day of nextDueDate in its time zone, not at a time; nextDueDate is then 23:59:59 local time. " +
+			"A chore with waiting set was put aside because it depends on somebody else: it is not to be done until the day in waiting.until, or its due date if that comes first. " +
+			"When the user asks what to do today or now, set waiting to exclude.", // fork alexdev
 		InputSchema: inputs(schema{
+			"waiting":         oneOf("Chores put aside, waiting for somebody or something: exclude leaves them out, only returns just them. Those that already came back count as not waiting. Defaults to returning every chore.", "exclude", "only"),
 			"includeArchived": property("boolean", "Also return archived chores. Defaults to false."),
 			"includeSubtasks": property("boolean", "Also return each chore's subtasks. Defaults to false."),
 		}),
 		Annotations: readOnly,
 		run: request(func(arguments json.RawMessage) (apiCall, error) {
 			var args struct {
-				IncludeArchived bool `json:"includeArchived"`
-				IncludeSubtasks bool `json:"includeSubtasks"`
+				IncludeArchived bool   `json:"includeArchived"`
+				IncludeSubtasks bool   `json:"includeSubtasks"`
+				Waiting         string `json:"waiting"`
 			}
 			if _, err := decodeArguments(arguments, &args); err != nil {
 				return apiCall{}, err
@@ -49,6 +53,13 @@ var choreTools = []tool{
 			}
 			if args.IncludeSubtasks {
 				query.Set("includeSubtasks", "true")
+			}
+			switch args.Waiting {
+			case "":
+			case "exclude", "only":
+				query.Set("waiting", args.Waiting)
+			default:
+				return apiCall{}, errors.New("waiting must be exclude or only")
 			}
 			return apiCall{method: http.MethodGet, path: "/api/v1/chores/", query: query}, nil
 		}),
@@ -176,6 +187,50 @@ var choreTools = []tool{
 		InputSchema: inputs(schema{"id": property("integer", choreIDHelp)}, "id"),
 		Annotations: oneWay,
 		run:         byID(http.MethodPost, "/api/v1/chores/%d/skip"),
+	},
+	{
+		// fork alexdev
+		Name:        "set_chore_waiting",
+		Title:       "Put chore on hold",
+		Description: "Put a chore aside because it depends on somebody or something else (a client, a supplier), until a day: it leaves the working views and comes back by itself that day, or when its due date arrives first. The due date does not change; if it falls before until, tell the user. Calling it again changes the day. Returns the wait and the status.",
+		InputSchema: inputs(schema{
+			"id":    property("integer", choreIDHelp),
+			"until": property("string", "Day the chore comes back, YYYY-MM-DD, after today. For \"until Friday\" give that Friday."),
+			"for":   property("string", "Who or what is awaited, up to 200 characters. Left out for none."),
+		}, "id", "until"),
+		Annotations: overwriting,
+		run: request(func(arguments json.RawMessage) (apiCall, error) {
+			var args struct {
+				ID    *int   `json:"id,omitempty"`
+				Until string `json:"until"`
+				For   string `json:"for"`
+			}
+			if _, err := decodeArguments(arguments, &args); err != nil {
+				return apiCall{}, err
+			}
+			if args.ID == nil {
+				return apiCall{}, errors.New("id is required")
+			}
+			if !isDay(args.Until) {
+				return apiCall{}, errors.New("until must be a day such as 2026-01-31")
+			}
+			path := fmt.Sprintf("/api/v1/chores/%d/waiting", *args.ID)
+			args.ID = nil
+			return apiCall{method: http.MethodPut, path: path, body: args}, nil
+		}),
+	},
+	{
+		// fork alexdev
+		Name:        "resume_chore",
+		Title:       "Take chore off hold",
+		Description: "End the wait of a chore put aside with set_chore_waiting: it is to be done now again. Returns the wait and the status.",
+		InputSchema: inputs(schema{"id": property("integer", choreIDHelp)}, "id"),
+		Annotations: overwriting,
+		run: request(func(arguments json.RawMessage) (apiCall, error) {
+			call, err := idCall(arguments, http.MethodPut, "/api/v1/chores/%d/waiting")
+			call.body = map[string]bool{"now": true}
+			return call, err
+		}),
 	},
 	{
 		Name:        "archive_chore",

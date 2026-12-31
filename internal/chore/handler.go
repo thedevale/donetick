@@ -142,6 +142,7 @@ func (h *Handler) GetChores(c *gin.Context) {
 		})
 		return
 	}
+	chores = filterWaiting(chores, c.Query("waiting"), u.Timezone, time.Now()) // fork alexdev
 
 	c.JSON(200, gin.H{
 		"res": chores,
@@ -1875,6 +1876,7 @@ func (h *Handler) StartChore(c *gin.Context) {
 			"status":         chModel.ChoreStatusInProgress,
 			"timerUpdatedAt": session.UpdateAt,
 			"plannedDate":    chore.PlannedDate,
+			"waiting":        chore.Waiting(),
 		}
 		broadcaster.BroadcastChoreUpdated(chore, &effectiveUser.User, changes, nil)
 	}
@@ -1887,6 +1889,7 @@ func (h *Handler) StartChore(c *gin.Context) {
 				"duration":       session.Duration,
 				"syncVersion":    updatedSyncVersion,
 				"plannedDate":    chore.PlannedDate,
+				"waiting":        chore.Waiting(),
 			},
 		})
 	}
@@ -5110,6 +5113,8 @@ func Routes(router *gin.Engine, h *Handler, multiAuthMiddleware *auth.MultiAuthM
 		choresRoutes.PUT("/:id/start", h.StartChore)
 		choresRoutes.DELETE("/:id/start", h.CancelStart) // fork alexdev
 		choresRoutes.PUT("/:id/pause", h.PauseChore)
+		choresRoutes.PUT("/:id/waiting", h.SetWaiting)       // fork alexdev
+		choresRoutes.DELETE("/:id/waiting", h.CancelWaiting) // fork alexdev
 		choresRoutes.GET("/:id/timer", h.GetChoreTimeSessions)
 		choresRoutes.PUT("/:id/timer/reset", h.ResetChoreTimer)
 		choresRoutes.PUT("/:id/assignee", h.UpdateAssignee)

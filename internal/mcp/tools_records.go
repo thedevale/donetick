@@ -202,7 +202,7 @@ var filterProperties = schema{
 		"description": "What a chore has to match. Each condition has a type, an operator and, for most operators, a value:\n" +
 			"- assignee, createdBy: operator is or isNot; value is a user id, a list of user ids, or \"me\".\n" +
 			"- priority: is or isNot with a priority (0 to 4) or a list of them; greaterThan or lessThan with one priority.\n" +
-			"- status: is or isNot; value is 0 (not started), 1 (in progress), 2 (paused) or 3 (waiting for approval), or a list of them.\n" +
+			"- status: is or isNot; value is 0 (not started), 1 (in progress), 2 (paused) or 3 (waiting for approval) or 4 (put aside, waiting for somebody else), or a list of them.\n" +
 			"- dueDate: isOverdue, isDueToday, isDueTomorrow, isDueThisWeek, isDueThisMonth, hasDueDate or hasNoDueDate, without a value; " +
 			"before or after with a date; between with a list of two dates.\n" +
 			"- plannedDate: the day the chore is planned for, with the dueDate operators: isOverdue (planned before today), isDueToday, " +

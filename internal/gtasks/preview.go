@@ -288,8 +288,19 @@ func assignedTo(chore *chModel.Chore, userID int) bool {
 // dueDay is the day Google gets: the planned day when there is one, otherwise
 // the local day of the due date (the chore's zone, then the user's, then the
 // server's, as for all-day chores). What was started and not finished moves on
-// to today.
+// to today. A chore put aside is there on the day it comes back, then today.
 func dueDay(chore *chModel.Chore, userTimezone string, now time.Time) *string {
+	if waiting := chore.Waiting(); waiting != nil {
+		loc := chore.AllDayLocation(userTimezone)
+		today := now.In(loc).Format(chModel.DateOnlyLayout)
+		if waiting.Active(chore.NextDueDate, now, loc) {
+			day := waiting.ReturnDay(chore.NextDueDate, loc)
+			return &day
+		}
+		if !waiting.Replanned(chore.PlannedDate, today) {
+			return &today
+		}
+	}
 	if chore.PlannedDate != nil && *chore.PlannedDate != "" {
 		day := *chore.PlannedDate
 		if chore.Status == chModel.ChoreStatusInProgress || chore.Status == chModel.ChoreStatusPaused {
@@ -343,9 +354,20 @@ const maxNotes = 8000
 func taskNotes(chore *chModel.Chore, in previewInput) string {
 	loc := chore.AllDayLocation(in.UserTimezone)
 	var lines []string
+	waiting := chore.Waiting()
+	if waiting.Active(chore.NextDueDate, in.Now, loc) {
+		line := "⏳ In attesa"
+		if waiting.For != "" {
+			line += " di " + waiting.For
+		}
+		if day, err := time.Parse(chModel.DateOnlyLayout, waiting.ReturnDay(chore.NextDueDate, loc)); err == nil {
+			line += ": torna il " + day.Format("02/01")
+		}
+		lines = append(lines, line)
+	}
 	if chore.NextDueDate != nil {
 		due := chore.NextDueDate.In(loc)
-		planned := chore.PlannedDate != nil && *chore.PlannedDate != ""
+		planned := waiting != nil || (chore.PlannedDate != nil && *chore.PlannedDate != "")
 		switch {
 		case planned && !chore.AllDay:
 			lines = append(lines, fmt.Sprintf("⏰ Scadenza: %s alle %s", due.Format("02/01"), due.Format("15:04")))

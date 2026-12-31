@@ -34,6 +34,8 @@ var toolRoutes = map[string]struct {
 	"update_chore":              {`{"id":7,"name":"Dust"}`, []string{"GET /api/v1/chores/7", "PUT /api/v1/chores/"}},
 	"complete_chore":            {`{"id":7}`, []string{"POST /api/v1/chores/7/do"}},
 	"skip_chore":                {`{"id":7}`, []string{"POST /api/v1/chores/7/skip"}},
+	"set_chore_waiting":         {`{"id":7,"until":"2099-01-08"}`, []string{"PUT /api/v1/chores/7/waiting"}},
+	"resume_chore":              {`{"id":7}`, []string{"PUT /api/v1/chores/7/waiting"}},
 	"archive_chore":             {`{"id":7}`, []string{"PUT /api/v1/chores/7/archive"}},
 	"unarchive_chore":           {`{"id":7}`, []string{"PUT /api/v1/chores/7/unarchive"}},
 	"delete_chore":              {`{"id":7}`, []string{"DELETE /api/v1/chores/7"}},

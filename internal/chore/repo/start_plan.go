@@ -34,11 +34,15 @@ func (r *ChoreRepository) PlanForStart(c context.Context, chore *chModel.Chore, 
 		if version, err = r.nextSyncVersionWithDB(c, tx, chore.CircleID); err != nil {
 			return err
 		}
-		return tx.Model(&chModel.Chore{}).Where("id = ? AND circle_id = ?", chore.ID, chore.CircleID).
-			Updates(map[string]interface{}{"planned_date": day, "sync_version": version}).Error
+		updates := map[string]interface{}{"planned_date": day, "sync_version": version}
+		if err := dropWaiting(tx, chore.ID, updates); err != nil {
+			return err
+		}
+		return tx.Model(&chModel.Chore{}).Where("id = ? AND circle_id = ?", chore.ID, chore.CircleID).Updates(updates).Error
 	})
 	if err == nil {
 		chore.PlannedDate = &day
+		chore.NotificationMetadataV2 = chore.NotificationMetadataV2.WithWaiting(nil)
 	}
 	return version, err
 }
@@ -61,8 +65,8 @@ func startPlan(tx *gorm.DB, choreID int) (*chModel.TimeSession, error) {
 	return &sessions[0], nil
 }
 
-// dropStartPlan keeps the day of a finished start from staying on the next
-// occurrence of a recurring chore. To be called while the session is open.
+// dropStartPlan keeps the day of a finished start, and a wait, from staying on
+// the next occurrence of a recurring chore. To be called while the session is open.
 func dropStartPlan(tx *gorm.DB, choreID int, updates map[string]interface{}) error {
 	if active, ok := updates["is_active"].(bool); ok && !active {
 		return nil
@@ -71,5 +75,8 @@ func dropStartPlan(tx *gorm.DB, choreID int, updates map[string]interface{}) err
 	if err == nil && session != nil {
 		updates["planned_date"] = nil
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return dropWaiting(tx, choreID, updates)
 }
