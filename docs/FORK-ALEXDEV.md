@@ -159,7 +159,7 @@ e non inviano nulla: il messaggio parte solo quando lo invia l'utente.
   `repositories` si sceglie prima quale; un repository non configurato non viene mai indovinato.
 - **Filtri**: condizione `workType` (`chat`, `code`, `manual`, `none`), combinabile e salvabile
   come le altre. Un filtro salvato dalla barra si può appuntare in Panoramica.
-- **Panoramica**: tre viste, tipi col conteggio, "Da fare adesso" (o ciò che arriva dopo).
+- **Panoramica**: tre viste, tipi col conteggio, "Da fare adesso".
   "In breve", "Scadute" e "Prossime" partono spente: si riaccendono dalle impostazioni.
 - **Aggiornamenti** (`src/hooks/useAutoAppUpdate.js`): la versione nuova parte da sola quando
   nessuna scheda sta scrivendo, salvando o ha una finestra aperta. `index.html`, `sw.js` e
@@ -248,6 +248,27 @@ e non inviano nulla: il messaggio parte solo quando lo invia l'utente.
 - Nessuna colonna nuova: sta nel JSON `notification_meta_v2`, sotto `outcomes`. Il tag precedente
   lo ignora (e lo perde se modifica quella chore), quindi per tornare indietro basta rimettere
   quello. Un filtro salvato con la condizione `outcome` lì mostra tutto: la condizione è ignorata.
+
+## Cosa cambia: Panoramica a sezioni e date nella lingua dell'app
+
+Solo frontend: nessuna modifica al database o alle API.
+
+- **Ogni attività sta in un solo elenco**, il primo che la vuole (`src/utils/HomePlan.js`): in
+  corso, da fare adesso, con esito, in attesa, prossimi giorni, puoi iniziare.
+- **Prossimi giorni**: da domani per 7 giorni, raggruppate per giorno. Conta il giorno di
+  lavoro o la scadenza, il primo dei due; la scadenza si vede quando è un altro giorno.
+- **Puoi iniziare**: al massimo 5. Prima priorità 1 e 2 (poi scadenza più vicina), dopo quelle
+  senza data dalla più vecchia, con il motivo sotto il titolo. Restano fuori ricorrenti, in
+  attesa, con un giorno di lavoro futuro o con l'etichetta "Più avanti" (o "Later", "Someday").
+- **Progetti**: attività aperte, in corso e prossima scadenza; senza attività aperte non si vedono.
+- **Con esito** e **In attesa** compaiono solo se c'è qualcosa.
+- Da 900 px due colonne; sotto, una sola nell'ordine scelto. Ogni sezione si nasconde da
+  Impostazioni → Personalizzazione panoramica. Una sezione nuova entra in un ordine già salvato
+  subito dopo quella che la precede di base.
+- **Date**: `moment` era nel pacchetto due volte e le lingue finivano su quella non usata, quindi
+  le date restavano in inglese. Ora è una (`alias` in `vite.config.mjs`). Tradotti anche
+  scadenze, ripetizioni e titoli dell'elenco. Una scadenza senza ora conta i giorni interi:
+  da venerdì a lunedì sono 3, non 4.
 
 ## Cosa cambia: metadati strutturati delle chore
 
